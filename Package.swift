@@ -10,7 +10,7 @@ let package = Package(
   products: [
     .library(name: "ClaudeMortise", targets: ["ClaudeMortise"]),
     .library(name: "ClaudeMortiseTool", targets: ["ClaudeMortiseTool"]),
-    .library(name: "GhosttyKit", targets: ["GhosttyKit"]),
+    .library(name: "GhosttyKit", targets: ["GhosttyKit", "GhosttyKitLinking"]),
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
@@ -37,6 +37,10 @@ let package = Package(
         "ClaudeMortise",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
       ]
+    ),
+    .target(
+      name: "GhosttyKitLinking",
+      linkerSettings: [.linkedFramework("Carbon"), .linkedLibrary("c++")]
     ),
     .binaryTarget(
       name: "GhosttyKit",

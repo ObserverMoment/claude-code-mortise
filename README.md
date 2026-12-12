@@ -86,7 +86,7 @@ With Tuist, add it to `Tuist/Package.swift`:
 ```
 
 Then depend on `.external(name: "ClaudeMortise")`, `.external(name: "ClaudeMortiseTool")` and
-`.external(name: "GhosttyKit")`, and add `OTHER_LDFLAGS = -lc++` (Ghostty needs the C++ library).
+`.external(name: "GhosttyKit")`. The `GhosttyKit` product also links the system libraries Ghostty needs.
 
 ### 2. Drop the app's own Ghostty and zmx builds
 

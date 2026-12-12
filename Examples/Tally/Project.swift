@@ -29,7 +29,6 @@ let project = Project(
       ],
       settings: .settings(
         base: [
-          "OTHER_LDFLAGS": "$(inherited) -lc++",
           "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
         ]
       )
