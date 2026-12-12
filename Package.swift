@@ -2,7 +2,7 @@
 import PackageDescription
 
 let ghosttyKitRelease = "ghostty-1.4.0-mortise.1"
-let ghosttyKitChecksum = "0000000000000000000000000000000000000000000000000000000000000000"
+let ghosttyKitChecksum = "5ad2910a5ff5475e378af8daa10ff0250d28e24b70f3cf2e844c60c7dab7f21e"
 
 let package = Package(
   name: "ClaudeMortise",

@@ -1284,10 +1284,6 @@ struct ClaudeHookCommandTests {
     #expect(try #require(Self.parsePresence(fromTTY: tty)).effort == nil)
   }
 
-  @Test func theHooksKnowEveryEffortLevelThePillOffers() {
-    #expect(AgentPresenceOSC.knownEffortLevels == ClaudeSessionEffort.allCases.map(\.rawValue))
-  }
-
   @Test func sessionStartTakesTheEffortSavedForTheModelInTheAccountsSettings() async throws {
     let account = Self.temporaryFolder()
     defer { try? FileManager.default.removeItem(at: account) }

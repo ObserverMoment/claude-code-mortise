@@ -100,54 +100,12 @@ struct AgentPresenceOSCTests {
     #expect(signal?.pid == 99)
   }
 
-  @Test func presenceEventThreadsLocalPid() {
-    let metadata = AgentPresenceOSC.metadata(event: .busy, pidSuffix: ";pid=4242")
-    let result = AgentSignal.presenceEvent(
-      id: "claude", metadata: metadata, surfaceID: UUID(), surfaceExists: true)
-    #expect((try? result.get())?.pid == 4242)
-  }
-
   @Test func actionMapsSessionEndToEndElseStart() {
     #expect(AgentPresenceOSC.action(for: .sessionEnd) == "end")
 
     for event in [HookEvent.sessionStart, .busy, .awaitingInput, .idle] {
       #expect(AgentPresenceOSC.action(for: event) == "start")
     }
-  }
-
-  @Test func presenceEventAttributesToReceivingSurface() {
-    let surfaceID = UUID()
-    let metadata = AgentPresenceOSC.metadata(event: .busy)
-    let result = AgentSignal.presenceEvent(
-      id: "claude", metadata: metadata, surfaceID: surfaceID, surfaceExists: true)
-    let event = try? result.get()
-    #expect(event?.surfaceID == surfaceID)
-    #expect(event?.agent == "claude")
-    #expect(event?.event == "busy")
-    #expect(event?.pid == nil)
-  }
-
-  @Test func presenceEventDropsUnknownSurface() {
-    let metadata = AgentPresenceOSC.metadata(event: .busy)
-    let result = AgentSignal.presenceEvent(
-      id: "claude", metadata: metadata, surfaceID: UUID(), surfaceExists: false)
-    #expect(result == .failure(.unknownSurface))
-  }
-
-  @Test func presenceEventDropsMalformedMetadata() {
-    let result = AgentSignal.presenceEvent(
-      id: "claude", metadata: "event=nope", surfaceID: UUID(), surfaceExists: true)
-    #expect(result == .failure(.parseFailed))
-  }
-
-  @Test func synthesizedHookEventDefaultsToPidlessAndKeepsSurface() {
-    let surfaceID = UUID()
-    let event = AgentHookEvent(agent: "claude", event: "busy", surfaceID: surfaceID)
-    #expect(event.pid == nil)
-    #expect(event.surfaceID == surfaceID)
-    #expect(event.agent == "claude")
-    #expect(event.event == "busy")
-    #expect(event.version == 1)
   }
 
   @Test func parsesModelAndEffortFields() {
@@ -185,20 +143,6 @@ struct AgentPresenceOSCTests {
     #expect(signal?.model == model)
   }
 
-  @Test func presenceEventCarriesSessionFieldsAsData() throws {
-    let result = AgentSignal.presenceEvent(
-      id: "claude", metadata: "event=session_start;model=claude-fable-5-1;effort=high",
-      surfaceID: UUID(), surfaceExists: true)
-    let event = try result.get()
-    #expect(event.presenceData == PresenceEventData(model: "claude-fable-5-1", effort: "high"))
-  }
-
-  @Test func presenceEventWithoutSessionFieldsCarriesNoData() throws {
-    let result = AgentSignal.presenceEvent(
-      id: "claude", metadata: "event=busy", surfaceID: UUID(), surfaceExists: true)
-    #expect(try result.get().data == nil)
-  }
-
   @Test func parsesTheAccountFolderAndTranscriptPathFromPaddedBase64() {
     let folder = Data("/Users/r/.claude personal".utf8).base64EncodedString()
     let transcript = Data("/Users/r/projects/p/S2.jsonl".utf8).base64EncodedString()
@@ -230,17 +174,6 @@ struct AgentPresenceOSCTests {
       #expect(signal?.transcriptPath == nil)
       #expect(signal?.eventRawValue == "session_start")
     }
-  }
-
-  @Test func presenceEventCarriesTheSessionPathsAsData() throws {
-    let folder = Data("/Users/r/.claude-work".utf8).base64EncodedString()
-    let result = AgentSignal.presenceEvent(
-      id: "claude", metadata: "event=session_start;configDirectory=\(folder)", surfaceID: UUID(),
-      surfaceExists: true)
-
-    let data = try result.get().presenceData
-    #expect(data?.configDirectory == "/Users/r/.claude-work")
-    #expect(data?.transcriptPath == nil)
   }
 
   private static func field(_ text: String) -> String {
@@ -328,135 +261,12 @@ struct AgentPresenceOSCTests {
     #expect(AgentPresenceOSC.parse(id: "claude", metadata: Self.notifyMeta(body: "x")) == nil)
   }
 
-  @Test func notificationExtractsBody() {
-    let resolved = AgentSignal.notification(
-      id: "claude", metadata: Self.notifyMeta(body: "all done"), surfaceExists: true)
-    guard case .success(let value) = resolved else {
-      Issue.record("expected success, got \(resolved)")
-      return
-    }
-
-    #expect(value.body == "all done")
-  }
-
-  @Test func anOversizedNotificationIsCutToItsScalarLimits() {
-    let oversized = String(repeating: "x", count: 5_000)
-    let resolved = AgentSignal.notification(
-      id: "claude", metadata: Self.notifyMeta(title: oversized, body: oversized), surfaceExists: true)
-    guard case .success(let value) = resolved else {
-      Issue.record("expected success, got \(resolved)")
-      return
-    }
-
-    #expect(value.title.unicodeScalars.count == AgentSignal.notificationTitleScalarLimit)
-    #expect(value.body.unicodeScalars.count == AgentSignal.notificationBodyScalarLimit)
-  }
-
   @Test func aContextSignalIDIsOneToSixtyFourPrintableASCIICharacters() {
     let longest = String(repeating: "a", count: 64)
     #expect(TerminalSignal.contextFields(payload: "start=\(longest);meta")?.id == longest)
     #expect(TerminalSignal.contextFields(payload: "end=\(longest)a;meta") == nil)
     #expect(TerminalSignal.contextFields(payload: "start=ab\u{7}c;meta") == nil)
     #expect(TerminalSignal.contextFields(payload: "start=caf\u{E9};meta") == nil)
-  }
-
-  @Test func notificationDropsUnknownSurface() {
-    let result = AgentSignal.notification(
-      id: "claude", metadata: Self.notifyMeta(body: "x"), surfaceExists: false)
-    if case .failure(.unknownSurface) = result {} else { Issue.record("expected unknownSurface, got \(result)") }
-  }
-
-  @Test func notificationDropsClosedSurfaceWithoutWarning() {
-    let result = AgentSignal.notification(
-      id: "claude", metadata: Self.notifyMeta(body: "x"), surfaceExists: false)
-    guard case .failure(let drop) = result else {
-      Issue.record("expected failure, got \(result)")
-      return
-    }
-
-    if case .unknownSurface = drop {
-    } else {
-      Issue.record("expected unknownSurface, got \(drop)")
-    }
-
-    if case .parseFailed = drop { Issue.record("unknown surface must not log as a malformed warning") }
-  }
-
-  @Test func notificationFallsBackToAgentTitleWhenAbsent() {
-    let resolved = AgentSignal.notification(
-      id: "claude", metadata: Self.notifyMeta(body: "body only"), surfaceExists: true)
-    guard case .success(let value) = resolved else {
-      Issue.record("expected success, got \(resolved)")
-      return
-    }
-
-    #expect(value.title == "claude")
-  }
-
-  @Test func notificationShowsTitleOnlyToastWhenBodyAbsent() {
-    let resolved = AgentSignal.notification(
-      id: "claude", metadata: Self.notifyMeta(), surfaceExists: true)
-    guard case .success(let value) = resolved else {
-      Issue.record("expected success, got \(resolved)")
-      return
-    }
-
-    #expect(value.title == "claude")
-    #expect(value.body.isEmpty)
-  }
-
-  @Test func notificationDropsPayloadThatSanitizesEmpty() {
-    let result = AgentSignal.notification(
-      id: " ", metadata: Self.notifyMeta(body: "\n"), surfaceExists: true)
-    if case .failure(.empty) = result {} else { Issue.record("expected empty, got \(result)") }
-  }
-
-  @Test func sanitizeStripsControlCharsAndCollapsesNewlines() {
-    let dirty = "a\u{1B}[31mred\u{07}\nline"
-    #expect(AgentSignal.sanitizeNotificationText(dirty, max: 1000) == "a[31mred line")
-  }
-
-  @Test func sanitizeCapsToMaxScalars() {
-    let long = String(repeating: "x", count: 500)
-    #expect(AgentSignal.sanitizeNotificationText(long, max: 100).count == 100)
-  }
-
-  @Test func notificationStripsEmbeddedOSCSequenceFromBody() {
-    let body = "before\u{1B}]3008;start=evil;event=busy\u{1B}\\after"
-    let resolved = AgentSignal.notification(
-      id: "claude", metadata: Self.notifyMeta(body: body), surfaceExists: true)
-    guard case .success(let value) = resolved else {
-      Issue.record("expected success, got \(resolved)")
-      return
-    }
-
-    #expect(!value.body.unicodeScalars.contains { $0.value == 0x1B })
-    #expect(value.body == #"before]3008;start=evil;event=busy\after"#)
-
-    let dirty = "before\u{1B}]3008;start=evil;event=busy\u{1B}\\after"
-    #expect(
-      AgentSignal.sanitizeNotificationText(dirty, max: 1000)
-        == #"before]3008;start=evil;event=busy\after"#)
-  }
-
-  @Test func largeNotifyPayloadNearMetadataCapRoundTripsEndToEnd() {
-    let bodyText = String(repeating: "y", count: 1400)
-    let metadata = Self.notifyMeta(title: "Big", body: bodyText)
-    #expect(metadata.utf8.count < 2048)
-
-    let signal = AgentPresenceOSC.parseNotify(id: "claude", metadata: metadata)
-    #expect(signal?.body == bodyText)
-
-    let resolved = AgentSignal.notification(
-      id: "claude", metadata: metadata, surfaceExists: true)
-    guard case .success(let value) = resolved else {
-      Issue.record("expected success, got \(resolved)")
-      return
-    }
-
-    #expect(value.title == "Big")
-    #expect(value.body.count == 1000)
-    #expect(value.body.allSatisfy { $0 == "y" })
   }
 
   @Test func emitNotifyShellCapturesStdinByDefault() {

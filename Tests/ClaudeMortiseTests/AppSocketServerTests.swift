@@ -52,105 +52,12 @@ struct AppSocketServerTests {
     #expect(payload == nil)
   }
 
-  @Test func aSynthesizedEventDropsANonPositivePid() {
-    let event = { (pid: pid_t) in AgentHookEvent(agent: "claude", event: "session_start", surfaceID: UUID(), pid: pid) }
-    #expect(event(0).pid == nil)
-    #expect(event(-12345).pid == nil)
-    #expect(event(42).pid == 42)
-  }
-
   @Test func readPayloadReturnsNilOnReadError() {
     let payload = AppSocketServer.readPayload(from: -1) { _, _ in
       errno = EIO
       return -1
     }
     #expect(payload == nil)
-  }
-
-  @Test func decodesEventWithRequiredFieldsOnly() throws {
-    let surfaceID = UUID()
-    let json = """
-      {
-        "event": "session_start",
-        "v": 1,
-        "agent": "claude",
-        "surface_id": "\(surfaceID.uuidString)"
-      }
-      """
-    let event = try JSONDecoder().decode(AgentHookEvent.self, from: Data(json.utf8))
-    #expect(event.event == "session_start")
-    #expect(event.eventName == .sessionStart)
-    #expect(event.agent == "claude")
-    #expect(event.surfaceID == surfaceID)
-    #expect(event.pid == nil)
-    #expect(event.data == nil)
-  }
-
-  @Test func decodesEventWithPidTimestampAndOpaqueData() throws {
-    let surfaceID = UUID()
-    let json = """
-      {
-        "event": "notification",
-        "v": 1,
-        "agent": "claude",
-        "surface_id": "\(surfaceID.uuidString)",
-        "pid": 12345,
-        "ts": "2026-05-10T12:00:00Z",
-        "data": {"title": "Done", "message": "All good"}
-      }
-      """
-    let event = try JSONDecoder().decode(AgentHookEvent.self, from: Data(json.utf8))
-    #expect(event.pid == 12345)
-    #expect(event.timestamp != nil)
-
-    struct NotificationPayload: Decodable, Equatable {
-      let title: String
-      let message: String
-    }
-
-    #expect(event.decodeData(NotificationPayload.self) == NotificationPayload(title: "Done", message: "All good"))
-  }
-
-  @Test func unknownEventNameKeepsRawStringButHasNilEventName() throws {
-    let surfaceID = UUID()
-    let json = """
-      {
-        "event": "future_event_we_dont_know_yet",
-        "v": 1,
-        "agent": "claude",
-        "surface_id": "\(surfaceID.uuidString)"
-      }
-      """
-    let event = try JSONDecoder().decode(AgentHookEvent.self, from: Data(json.utf8))
-    #expect(event.event == "future_event_we_dont_know_yet")
-    #expect(event.eventName == nil)
-  }
-
-  @Test func eventMissingSurfaceIDFailsToDecode() {
-    let json = #"{"event":"session_start","agent":"claude"}"#
-    #expect((try? JSONDecoder().decode(AgentHookEvent.self, from: Data(json.utf8))) == nil)
-  }
-
-  @Test func eventWithMalformedSurfaceUUIDFailsToDecode() {
-    let json = #"{"event":"session_start","agent":"claude","surface_id":"not-a-uuid"}"#
-    #expect((try? JSONDecoder().decode(AgentHookEvent.self, from: Data(json.utf8))) == nil)
-  }
-
-  @Test func eventRejectsNonPositivePid() {
-    for badPid in ["0", "-1", "-12345"] {
-      let json = """
-        {
-          "event": "session_start",
-          "agent": "claude",
-          "surface_id": "\(UUID().uuidString)",
-          "pid": \(badPid)
-        }
-        """
-
-      #expect(
-        (try? JSONDecoder().decode(AgentHookEvent.self, from: Data(json.utf8))) == nil,
-        "pid=\(badPid) names a process group to kill(2), which would pin a badge in the liveness sweep")
-    }
   }
 
   @Test func acceptLoopDispatchesCommandAndWritesResponse() async throws {

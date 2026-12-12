@@ -41,7 +41,7 @@ fetch_ghostty() {
 build_ghostty() {
   (
     cd "${ghostty_source}"
-    mise exec -C "${repo_root}" -- zig build \
+    mise exec -- zig build \
       -Doptimize=ReleaseFast \
       -Demit-xcframework=true \
       -Demit-macos-app=false \
@@ -53,14 +53,15 @@ build_ghostty() {
 # Ghostty's xcframework also carries iOS slices; apps here are macOS only, so keep the macOS library alone.
 package_ghostty_kit() {
   local full="${ghostty_source}/macos/GhosttyKit.xcframework"
-  local macos_slice
+  local macos_slice library
   macos_slice="$(find "${full}" -maxdepth 1 -type d -name 'macos-*' | head -1)"
+  library="$(find "${macos_slice}" -maxdepth 1 -name '*.a' | head -1)"
 
   local staging="${build_root}/xcframework"
   rm -rf "${staging}"
   mkdir -p "${staging}"
   xcodebuild -create-xcframework \
-    -library "${macos_slice}/libghostty.a" \
+    -library "${library}" \
     -headers "${macos_slice}/Headers" \
     -output "${staging}/GhosttyKit.xcframework" >/dev/null
 
@@ -89,7 +90,7 @@ build_zmx() {
   local target
   for target in x86_64-macos aarch64-macos; do
     local prefix="${build_root}/zmx/${target}"
-    (cd "${repo_root}/zmx" && mise exec -C "${repo_root}" -- zig build -Doptimize=ReleaseSafe -Dtarget="${target}" --prefix "${prefix}")
+    (cd "${repo_root}/zmx" && mise exec -- zig build -Doptimize=ReleaseSafe -Dtarget="${target}" --prefix "${prefix}")
     slices+=("${prefix}/bin/zmx")
   done
 

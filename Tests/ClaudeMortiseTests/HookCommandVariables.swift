@@ -1,5 +1,5 @@
 enum ManagedHookCommandVariables {
-  private static let pattern = #/\$(\{)?([A-Za-z_][A-Za-z0-9_]*)([:\-+=?#%\/])?/#
+  nonisolated(unsafe) private static let pattern = #/\$(\{)?([A-Za-z_][A-Za-z0-9_]*)([:\-+=?#%\/])?/#
 
   static func names(in command: String) -> Set<String> {
     Set(

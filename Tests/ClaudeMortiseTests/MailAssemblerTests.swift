@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 
+@testable import ClaudeMortise
 
 struct MailAssemblerTests {
   static func chunks(for text: String, id: String = "42", width: Int = 8) -> [AgentPresenceOSC.MailChunk] {
