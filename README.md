@@ -71,7 +71,7 @@ run (macOS caps a socket path at 104 bytes), tabs fall back to a plain shell wit
 | --- | --- |
 | `ClaudeMortise` | Names, tab environment, the plugin and hooks, signal parsing, the zmx client and watchers, the app's socket server, the bundled zmx and Ghostty resources |
 | `ClaudeMortiseTool` | The command kit: `--json`, `--dry-run`, `--confirm`, `ToolFailure`, `AppSocket`, the skill builder |
-| GhosttyKit | Not a package product: each app copies the prebuilt framework in (step 2 below) |
+| `GhosttyKit` | The prebuilt, patched Ghostty framework, downloaded from this repository's releases |
 
 ## Adopting it in an app
 
@@ -85,22 +85,10 @@ With Tuist, add it to `Tuist/Package.swift`:
 .package(url: "https://github.com/ObserverMoment/claude-code-mortise", branch: "main"),
 ```
 
-Then depend on `.external(name: "ClaudeMortise")` and `.external(name: "ClaudeMortiseTool")`. The repository is
-private, so the Mac needs GitHub access through Xcode or `gh`.
+Then depend on `.external(name: "ClaudeMortise")`, `.external(name: "ClaudeMortiseTool")` and
+`.external(name: "GhosttyKit")`, and add `OTHER_LDFLAGS = -lc++` (Ghostty needs the C++ library).
 
-### 2. Copy in GhosttyKit
-
-Add a make target that downloads the prebuilt framework from the package's release, and link it with
-`.xcframework(path: "Frameworks/GhosttyKit.xcframework")` and `OTHER_LDFLAGS = -lc++`:
-
-```make
-GHOSTTY_KIT_RELEASE := ghostty-1.4.0-mortise.1
-
-ghostty-kit:
-	gh release download $(GHOSTTY_KIT_RELEASE) --repo ObserverMoment/claude-code-mortise --pattern GhosttyKit.xcframework.zip --dir .build --clobber
-	rm -rf Frameworks/GhosttyKit.xcframework
-	unzip -q .build/GhosttyKit.xcframework.zip -d Frameworks
-```
+### 2. Drop the app's own Ghostty and zmx builds
 
 Delete the app's own Ghostty build, its Ghostty submodule and patches, its vendored zmx and the build steps that
 embedded them. Before calling `ghostty_init`, call `MortiseResources.exportGhosttyResourcesDirectory()`.
@@ -217,7 +205,8 @@ Sessions from before the change keep running in the background until the Mac res
 `scripts/build-binaries.sh` rebuilds everything prebuilt: it fetches Ghostty 1.4.0, applies `patches/ghostty`,
 builds `dist/GhosttyKit.xcframework.zip`, and puts zmx (vendored in `zmx/`, version 1.0.2 with local changes) and
 Ghostty's resources into `Sources/ClaudeMortise/Resources`. It needs mise (`mise install` fetches Zig 0.17).
-Publish the framework as a new release and bump `GHOSTTY_KIT_RELEASE` in each app:
+Publish the framework as a new release, then set `ghosttyKitRelease` and `ghosttyKitChecksum` in
+`Package.swift` to the new tag and the checksum the script prints:
 
 ```bash
 gh release create ghostty-1.4.0-mortise.2 dist/GhosttyKit.xcframework.zip

@@ -25,7 +25,7 @@ let project = Project(
       dependencies: [
         .external(name: "ClaudeMortise"),
         .external(name: "ClaudeMortiseTool"),
-        .xcframework(path: "Frameworks/GhosttyKit.xcframework"),
+        .external(name: "GhosttyKit"),
       ],
       settings: .settings(
         base: [

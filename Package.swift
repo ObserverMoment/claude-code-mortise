@@ -1,12 +1,16 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
+let ghosttyKitRelease = "ghostty-1.4.0-mortise.1"
+let ghosttyKitChecksum = "0000000000000000000000000000000000000000000000000000000000000000"
+
 let package = Package(
   name: "ClaudeMortise",
   platforms: [.macOS(.v26)],
   products: [
     .library(name: "ClaudeMortise", targets: ["ClaudeMortise"]),
     .library(name: "ClaudeMortiseTool", targets: ["ClaudeMortiseTool"]),
+    .library(name: "GhosttyKit", targets: ["GhosttyKit"]),
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
@@ -33,6 +37,12 @@ let package = Package(
         "ClaudeMortise",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
       ]
+    ),
+    .binaryTarget(
+      name: "GhosttyKit",
+      url:
+        "https://github.com/ObserverMoment/claude-code-mortise/releases/download/\(ghosttyKitRelease)/GhosttyKit.xcframework.zip",
+      checksum: ghosttyKitChecksum
     ),
     .testTarget(
       name: "ClaudeMortiseTests",

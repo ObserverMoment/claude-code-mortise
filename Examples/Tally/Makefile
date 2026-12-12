@@ -2,15 +2,9 @@
 SHELL := bash
 .SHELLFLAGS := -euo pipefail -c
 
-GHOSTTY_KIT_RELEASE := ghostty-1.4.0-mortise.1
 DERIVED_DATA := .build/DerivedData
 
-.PHONY: ghostty-kit generate build run
-
-ghostty-kit: # Copy the prebuilt GhosttyKit from the package's release
-	gh release download $(GHOSTTY_KIT_RELEASE) --repo ObserverMoment/claude-code-mortise --pattern GhosttyKit.xcframework.zip --dir .build --clobber
-	rm -rf Frameworks/GhosttyKit.xcframework
-	unzip -q .build/GhosttyKit.xcframework.zip -d Frameworks
+.PHONY: generate build run
 
 generate: # Generate the Xcode project
 	mise exec -- tuist install

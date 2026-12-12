@@ -74,6 +74,7 @@ MODULEMAP
   mkdir -p "${dist}"
   rm -f "${dist}/GhosttyKit.xcframework.zip"
   (cd "${staging}" && zip -qry "${dist}/GhosttyKit.xcframework.zip" GhosttyKit.xcframework)
+  swift package compute-checksum "${dist}/GhosttyKit.xcframework.zip" > "${dist}/GhosttyKit.checksum"
 }
 
 copy_ghostty_resources() {
@@ -104,4 +105,5 @@ package_ghostty_kit
 copy_ghostty_resources
 build_zmx
 
-echo "Built ${dist}/GhosttyKit.xcframework.zip. Publish it with: gh release create <tag> ${dist}/GhosttyKit.xcframework.zip"
+echo "Built ${dist}/GhosttyKit.xcframework.zip, checksum $(cat "${dist}/GhosttyKit.checksum")."
+echo "Publish it as a new release, then set ghosttyKitRelease and ghosttyKitChecksum in Package.swift."

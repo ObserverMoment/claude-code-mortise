@@ -4,4 +4,3 @@ dist/
 *.xcodeproj
 *.xcworkspace
 Derived/
-Examples/*/Frameworks/
