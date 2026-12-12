@@ -1,0 +1,5 @@
+[tools]
+zig = "0.17.0"
+tuist = "4.203.1"
+swiftlint = "0.64.0"
+"spm:swiftlang/swift-format" = "602.0.0"

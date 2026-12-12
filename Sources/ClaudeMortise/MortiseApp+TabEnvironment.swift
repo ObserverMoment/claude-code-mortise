@@ -1,0 +1,30 @@
+import Foundation
+
+nonisolated extension MortiseApp {
+  static let pluginDirectoriesVariable = "CLAUDE_CODE_PLUGIN_DIRS"
+
+  public func tabEnvironment(
+    socketPath: String?,
+    inheriting inherited: [String: String] = ProcessInfo.processInfo.environment
+  ) -> [String: String] {
+    var environment = ["ZMX_DIR": ZmxSocketBudget.socketDir(env: inherited)]
+
+    if let socketPath {
+      environment[socketPathVariable] = socketPath
+    }
+
+    if let toolDirectory {
+      environment["PATH"] = Self.prepending(toolDirectory, to: inherited["PATH"])
+    }
+
+    environment[Self.pluginDirectoriesVariable] = pluginDirectory.path(percentEncoded: false)
+    return environment
+  }
+
+  private static func prepending(_ directory: URL, to searchPath: String?) -> String {
+    let path = directory.path(percentEncoded: false)
+    guard let searchPath, !searchPath.isEmpty else { return path }
+
+    return "\(path):\(searchPath)"
+  }
+}

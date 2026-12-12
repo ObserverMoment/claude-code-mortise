@@ -1,0 +1,52 @@
+import ArgumentParser
+import Foundation
+import Testing
+
+@testable import ClaudeMortise
+@testable import ClaudeMortiseTool
+
+struct CommandKitTests {
+  @Test func aChangeThatDeletesOrSpendsNeedsConfirm() throws {
+    #expect(throws: ToolFailure.self) { try ConfirmOption.parse([]).require(for: "Delete the note") }
+    try ConfirmOption.parse(["--confirm"]).require(for: "Delete the note")
+  }
+
+  @Test func textOutputCannotDriveTheTerminal() {
+    let clipboardWrite = "Done\u{1B}]52;c;ZXZpbA==\u{07}\n\tnext\u{9B}"
+
+    let printed = JSONOutputOption.withoutTerminalControls(clipboardWrite)
+
+    #expect(printed == "Done\u{FFFD}]52;c;ZXZpbA==\u{FFFD}\n\tnext\u{FFFD}")
+  }
+
+  @Test func theSkillIsBuiltFromEveryCommandsHelp() {
+    let skill = SkillDocument.make(for: Notes.self, app: MortiseApp(name: "Notes", toolName: "notes"))
+
+    #expect(skill.hasPrefix("---\nname: notes\ndescription: "))
+    #expect(skill.contains("\n## notes\n"))
+    #expect(skill.contains("\n## notes add\n"))
+    #expect(skill.contains("\n## notes delete\n"))
+    #expect(skill.contains("--dry-run"))
+    #expect(skill.contains("--confirm"))
+  }
+
+  private struct Notes: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Work with notes.", subcommands: [Add.self, Delete.self])
+  }
+
+  private struct Add: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Add a note.")
+
+    @Argument(help: "The note's text.") var text: String
+    @OptionGroup var dryRun: DryRunOption
+    @OptionGroup var output: JSONOutputOption
+  }
+
+  private struct Delete: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Delete a note.")
+
+    @Argument(help: "The note's number.") var number: Int
+    @OptionGroup var confirm: ConfirmOption
+  }
+}
