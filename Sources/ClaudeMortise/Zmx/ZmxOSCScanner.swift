@@ -54,6 +54,8 @@ nonisolated struct ZmxOSCScanner {
       case .oscEscape:
         if byte == 0x5C {
           finish(into: &out)
+        } else if byte == 0x5D {
+          openSequence()
         } else {
           reset()
           if byte == 0x1B { state = .escape }

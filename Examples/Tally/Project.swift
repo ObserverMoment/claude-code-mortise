@@ -1,6 +1,6 @@
 import ProjectDescription
 
-let linkTheToolToTheApp = """
+let linkToolScript = """
   tool_name="$(echo "${EXECUTABLE_NAME}" | tr '[:upper:]' '[:lower:]')"
   bin="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/bin"
   rm -rf "${bin}"
@@ -20,7 +20,7 @@ let project = Project(
       infoPlist: .extendingDefault(with: ["CFBundleName": "Tally"]),
       sources: ["Sources/**"],
       scripts: [
-        .post(script: linkTheToolToTheApp, name: "Link the tool", basedOnDependencyAnalysis: false)
+        .post(script: linkToolScript, name: "Link the tool", basedOnDependencyAnalysis: false)
       ],
       dependencies: [
         .external(name: "ClaudeMortise"),
@@ -30,6 +30,7 @@ let project = Project(
       settings: .settings(
         base: [
           "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
+          "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
         ]
       )
     )

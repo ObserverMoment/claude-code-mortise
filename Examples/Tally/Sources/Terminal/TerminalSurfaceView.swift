@@ -64,6 +64,9 @@ final class TerminalSurfaceView: NSView {
       return true
     }
 
+    // Ghostty binds Command-Q, W and N itself, so the app's menu must see them first.
+    if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
+
     return send(event, action: GHOSTTY_ACTION_PRESS)
   }
 
@@ -108,7 +111,6 @@ final class TerminalSurfaceView: NSView {
     key.consumed_mods = Self.mods(event.modifierFlags.subtracting([.control, .command]))
     key.keycode = UInt32(event.keyCode)
     key.unshifted_codepoint = event.characters(byApplyingModifiers: [])?.unicodeScalars.first?.value ?? 0
-    key.composing = false
 
     guard action != GHOSTTY_ACTION_RELEASE, let text = Self.typedText(event) else {
       return ghostty_surface_key(surface, key)
@@ -173,7 +175,7 @@ final class TerminalSurfaceView: NSView {
 
     config.working_directory = strings.make(session.workingDirectory)
     config.command = strings.makeOptional(session.command)
-    config.initial_input = strings.makeOptional(session.initialInput)
+    config.initial_input = strings.makeOptional(session.takeInitialInput())
 
     var environment = session.environment.map { ghostty_env_var_s(key: strings.make($0.key), value: strings.make($0.value)) }
     let wrapper: [UnsafePointer<CChar>?] = session.commandWrapper.map { strings.make($0) }
@@ -195,7 +197,8 @@ private final class CStrings {
   private var made: [UnsafeMutablePointer<CChar>] = []
 
   func make(_ string: String) -> UnsafePointer<CChar> {
-    let copy = strdup(string)!
+    guard let copy = strdup(string) else { preconditionFailure("Out of memory copying a terminal setting.") }
+
     made.append(copy)
     return UnsafePointer(copy)
   }

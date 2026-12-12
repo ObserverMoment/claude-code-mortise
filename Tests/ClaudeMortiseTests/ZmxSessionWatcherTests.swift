@@ -70,6 +70,16 @@ struct ZmxOSCScannerTests {
     #expect(result == [ZmxOSCSequence(code: 112, payload: [])])
   }
 
+  @Test func newSequenceInsideAnUnfinishedOneReplacesIt() {
+    var scanner = ZmxOSCScanner()
+    var bytes: [UInt8] = [ZmxWireFixture.esc, ZmxWireFixture.openBracket]
+    bytes.append(contentsOf: ZmxWireFixture.bytes("0;unfinished title"))
+    bytes.append(contentsOf: ZmxWireFixture.oscBEL(3008, "start=claude;event=idle"))
+
+    let result = scanner.scan(bytes)
+    #expect(result == [ZmxOSCSequence(code: 3008, payload: ZmxWireFixture.bytes("start=claude;event=idle"))])
+  }
+
   @Test func reassemblesSequenceSplitByteByByte() {
     var scanner = ZmxOSCScanner()
     var collected: [ZmxOSCSequence] = []

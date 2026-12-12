@@ -6,17 +6,17 @@ import Testing
 
 struct MortiseAppTests {
   @Test func everyNameComesFromTheAppName() {
-    let app = MortiseApp(name: "Tally Dev", toolName: "tally")
+    let app = MortiseApp(name: "Notes Dev", toolName: "notes")
 
-    #expect(app.slug == "tally-dev")
-    #expect(app.zmxSessionPrefix == "tally-dev-")
-    #expect(app.socketDirectory == "/tmp/tally-dev-\(getuid())")
-    #expect(app.socketPathVariable == "TALLY_SOCKET_PATH")
-    #expect(app.pluginDirectory.path(percentEncoded: false).hasSuffix("/tally-dev/claude-plugin/"))
+    #expect(app.slug == "notes-dev")
+    #expect(app.zmxSessionPrefix == "notes-dev-")
+    #expect(app.socketDirectory == "/tmp/notes-dev-\(getuid())")
+    #expect(app.socketPathVariable == "NOTES_SOCKET_PATH")
+    #expect(app.pluginDirectory.path(percentEncoded: false).hasSuffix("/notes-dev/claude-plugin/"))
   }
 
   @Test func slugsAreShortLowercaseAndNeverEmpty() {
-    #expect(MortiseApp.slug(of: "Tally") == "tally")
+    #expect(MortiseApp.slug(of: "Notes") == "notes")
     #expect(MortiseApp.slug(of: "Loupe – Code Review!") == "loupe-code-r")
     #expect(MortiseApp.slug(of: "見る") == "app")
     #expect(MortiseApp.slug(of: "") == "app")
@@ -32,18 +32,18 @@ struct MortiseAppTests {
 
   @Test func tabsFindTheToolFirstAndLoadOnlyThisAppsPlugin() throws {
     let app = MortiseApp(
-      name: "Tally", toolName: "tally",
-      bundleURL: URL(filePath: "/Applications/Tally.app", directoryHint: .isDirectory))
+      name: "Notes", toolName: "notes",
+      bundleURL: URL(filePath: "/Applications/Notes.app", directoryHint: .isDirectory))
 
     let environment = app.tabEnvironment(
-      socketPath: "/tmp/tally-501/pid-1",
+      socketPath: "/tmp/notes-501/pid-1",
       inheriting: ["PATH": "/usr/bin", "CLAUDE_CODE_PLUGIN_DIRS": "/mine", "ZMX_DIR": "/tmp/zmx-test"])
 
     let toolDirectory = try #require(app.toolDirectory?.path(percentEncoded: false))
-    #expect(toolDirectory.hasPrefix("/Applications/Tally.app/Contents/Resources/bin"))
+    #expect(toolDirectory.hasPrefix("/Applications/Notes.app/Contents/Resources/bin"))
     #expect(environment["PATH"] == "\(toolDirectory):/usr/bin")
     #expect(environment["CLAUDE_CODE_PLUGIN_DIRS"] == app.pluginDirectory.path(percentEncoded: false))
-    #expect(environment["TALLY_SOCKET_PATH"] == "/tmp/tally-501/pid-1")
+    #expect(environment["NOTES_SOCKET_PATH"] == "/tmp/notes-501/pid-1")
     #expect(environment["ZMX_DIR"] == "/tmp/zmx-test")
   }
 
@@ -62,7 +62,7 @@ struct MortisePluginTests {
     let directory = URL.temporaryDirectory.appending(path: "mortise-plugin-\(UUID())", directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
 
-    let plugin = try MortisePlugin(app: MortiseApp(name: "Tally Dev", toolName: "tally"), skill: "# tally\n")
+    let plugin = try MortisePlugin(app: MortiseApp(name: "Notes Dev", toolName: "notes"), skill: "# notes\n")
     let leftover = directory.appending(path: "skills/renamed/SKILL.md")
     try FileManager.default.createDirectory(at: leftover.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data("# old\n".utf8).write(to: leftover)
@@ -72,19 +72,19 @@ struct MortisePluginTests {
 
     #expect(!FileManager.default.fileExists(atPath: leftover.path(percentEncoded: false)))
     let manifest = try Self.json(at: directory.appending(path: ".claude-plugin/plugin.json"))
-    #expect(manifest["name"] as? String == "tally-dev")
+    #expect(manifest["name"] as? String == "notes-dev")
 
     let hooks = try #require(try Self.json(at: directory.appending(path: "hooks/hooks.json"))["hooks"] as? [String: Any])
     #expect(Set(hooks.keys) == Set(ClaudeHooks.byEvent.keys))
 
-    let skill = try String(contentsOf: directory.appending(path: MortisePlugin.skillPath("tally")), encoding: .utf8)
-    #expect(skill == "# tally\n")
+    let skill = try String(contentsOf: directory.appending(path: MortisePlugin.skillPath("notes")), encoding: .utf8)
+    #expect(skill == "# notes\n")
   }
 
   @Test func writesIntoTheAppsOwnPluginFolder() throws {
-    let plugin = try MortisePlugin(app: MortiseApp(name: "Tally", toolName: "tally"), skill: "")
+    let plugin = try MortisePlugin(app: MortiseApp(name: "Notes", toolName: "notes"), skill: "")
 
-    #expect(plugin.directory == MortiseApp(name: "Tally", toolName: "tally").pluginDirectory)
+    #expect(plugin.directory == MortiseApp(name: "Notes", toolName: "notes").pluginDirectory)
   }
 
   private static func json(at url: URL) throws -> [String: Any] {

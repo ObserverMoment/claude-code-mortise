@@ -72,5 +72,4 @@ nonisolated extension AgentPresenceOSC {
       fallback: fallback,
       id: sessionReportID)
   }
-
 }

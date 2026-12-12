@@ -105,6 +105,8 @@ mkdir -p "${bin}"
 ln -s "../../MacOS/${EXECUTABLE_NAME}" "${bin}/${tool_name}"
 ```
 
+Set `ENABLE_USER_SCRIPT_SANDBOXING` to `NO` for the target, or Xcode blocks the step from writing into the app.
+
 Remove any separate program with the same name from the app and from the Mac: a tab's login shell can move the
 tool's folder down `PATH`, and an old program with the same name would win.
 

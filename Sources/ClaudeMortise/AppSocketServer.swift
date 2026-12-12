@@ -365,6 +365,8 @@ public final class AppSocketServer {
 
       if bytesRead < 0 {
         let err = errno
+        if err == EINTR { continue }
+
         socketLogger.warning("read() failed (\(err)): \(String(cString: strerror(err)))")
         return nil
       }

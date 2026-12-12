@@ -45,17 +45,18 @@ final class TerminalSession {
   private(set) var agentState = AgentState.notRunning
 
   let surfaceID: UUID
-  let workingDirectory = TallyFile.folder.path(percentEncoded: false)
+  let workingDirectory: String
   let environment: [String: String]
   let command: String?
   let commandWrapper: [String]
-  let initialInput: String?
 
+  @ObservationIgnored private var initialInput: String?
+  @ObservationIgnored private var lastEvent: HookEvent?
   @ObservationIgnored private let watchers = ZmxSessionWatcherRegistry()
 
-  init(socketPath: String?) {
+  init(workingDirectory: URL, socketPath: String?) {
     surfaceID = Self.persistentSurfaceID()
-    try? FileManager.default.createDirectory(at: TallyFile.folder, withIntermediateDirectories: true)
+    self.workingDirectory = workingDirectory.path(percentEncoded: false)
     environment = MortiseApp.host.tabEnvironment(socketPath: socketPath)
 
     let sessionID = ZmxSessionID.make(surfaceID: surfaceID)
@@ -75,12 +76,27 @@ final class TerminalSession {
     watchers.restart(surfaceID: surfaceID)
   }
 
+  func takeInitialInput() -> String? {
+    defer { initialInput = nil }
+    return initialInput
+  }
+
+  func stop() {
+    watchers.stopAll()
+  }
+
   private func receive(_ sequence: ZmxOSCSequence) {
     guard case .context(let id, let metadata)? = TerminalSignal(sequence),
       let signal = AgentPresenceOSC.parse(id: id, metadata: metadata),
-      let event = HookEvent(rawValue: signal.eventRawValue),
-      let state = AgentState(event)
+      let event = HookEvent(rawValue: signal.eventRawValue)
     else { return }
+
+    // The SessionEnd hook sends idle after session_end, which must not bring Claude back to life.
+    let isQuietAfterSessionEnd = lastEvent == .sessionEnd && (event == .idle || event == .background)
+    guard !isQuietAfterSessionEnd else { return }
+
+    lastEvent = event
+    guard let state = AgentState(event) else { return }
 
     agentState = state
   }

@@ -15,10 +15,28 @@ final class TallyModel {
   init() {
     let server = AppSocketServer(app: .host)
     self.server = server
-    terminal = TerminalSession(socketPath: server.socketPath)
+    terminal = TerminalSession(workingDirectory: TallyFile.folder, socketPath: server.socketPath)
 
+    makeAppFolder()
     writeClaudePlugin()
-    server.onDeeplink = { [weak self] url, reply in self?.apply(url, reply: reply) }
+    server.onDeeplink = { [weak self] url, reply in
+      guard let self else { return reply.fail("Tally is closing.") }
+
+      apply(url, reply: reply)
+    }
+  }
+
+  func stop() {
+    server.shutdown()
+    terminal.stop()
+  }
+
+  private func makeAppFolder() {
+    do {
+      try TallyFile.makeFolder()
+    } catch {
+      logger.error("Could not make Tally's folder: \(error)")
+    }
   }
 
   private func writeClaudePlugin() {
@@ -31,9 +49,9 @@ final class TallyModel {
 
   private func apply(_ url: URL, reply: AppSocketReply) {
     guard let change = TallyChange(url: url) else { return reply.fail("Tally cannot open \(url.absoluteString).") }
+    guard let newCount = change.applied(to: TallyFile.read()) else { return reply.fail("The count would be too large.") }
 
     do {
-      let newCount = change.applied(to: count)
       try TallyFile.write(newCount)
       count = newCount
       reply.succeed()

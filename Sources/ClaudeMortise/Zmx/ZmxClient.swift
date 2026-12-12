@@ -105,37 +105,18 @@ extension ZmxClient {
       process.environment = environment
     }
 
-    let stdoutBuffer = LockIsolated(Data())
+    var stdoutCapture: PipeCapture?
     if captureStdout {
       let stdoutPipe = Pipe()
       process.standardOutput = stdoutPipe
-
-      stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
-        let chunk = handle.availableData
-        if chunk.isEmpty {
-          handle.readabilityHandler = nil
-          return
-        }
-
-        stdoutBuffer.withValue { $0.append(chunk) }
-      }
+      stdoutCapture = PipeCapture(stdoutPipe)
     } else {
       process.standardOutput = FileHandle.nullDevice
     }
 
     let stderrPipe = Pipe()
     process.standardError = stderrPipe
-
-    let stderrBuffer = LockIsolated(Data())
-    stderrPipe.fileHandleForReading.readabilityHandler = { handle in
-      let chunk = handle.availableData
-      if chunk.isEmpty {
-        handle.readabilityHandler = nil
-        return
-      }
-
-      stderrBuffer.withValue { $0.append(chunk) }
-    }
+    let stderrCapture = PipeCapture(stderrPipe)
 
     let (exitStream, exitContinuation) = AsyncStream<Int32>.makeStream()
     let (reapStream, reapContinuation) = AsyncStream<Void>.makeStream()
@@ -195,14 +176,12 @@ extension ZmxClient {
     }
 
     if exitStatus != 0 {
-      let stderr = stderrBuffer.withValue { String(data: $0, encoding: .utf8) ?? "" }
+      let stderr = await stderrCapture.drainedText()
       zmxLogger.warning("\(commandLabel) exit=\(exitStatus) stderr=\(stderr)")
       return nil
     }
 
-    guard captureStdout else { return nil }
-
-    return stdoutBuffer.withValue { String(data: $0, encoding: .utf8) ?? "" }
+    return await stdoutCapture?.drainedText()
   }
 
   public nonisolated static let noop = ZmxClient(
@@ -366,5 +345,48 @@ public nonisolated enum ZmxAttach {
   static func shellQuote(_ value: String) -> String {
     let escaped = value.replacing("'", with: "'\\''")
     return "'\(escaped)'"
+  }
+}
+
+private struct PipeCapture: Sendable {
+  private static let drainTimeout: Duration = .seconds(1)
+
+  private let buffer = LockIsolated(Data())
+  private let drained: AsyncStream<Void>
+
+  init(_ pipe: Pipe) {
+    let (drained, drainedContinuation) = AsyncStream<Void>.makeStream()
+    self.drained = drained
+
+    let buffer = buffer
+    pipe.fileHandleForReading.readabilityHandler = { handle in
+      let chunk = handle.availableData
+      if chunk.isEmpty {
+        handle.readabilityHandler = nil
+        drainedContinuation.finish()
+        return
+      }
+
+      buffer.withValue { $0.append(chunk) }
+    }
+  }
+
+  // The exit status can arrive before the last chunk, so wait for end of file before reading.
+  func drainedText() async -> String {
+    let drained = drained
+    await withTaskGroup(of: Void.self) { group in
+      group.addTask {
+        for await _ in drained {}
+      }
+
+      group.addTask {
+        try? await Task.sleep(for: Self.drainTimeout)
+      }
+
+      defer { group.cancelAll() }
+      await group.next()
+    }
+
+    return buffer.withValue { String(decoding: $0, as: UTF8.self) }
   }
 }

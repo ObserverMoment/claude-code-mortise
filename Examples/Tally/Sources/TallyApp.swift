@@ -1,38 +1,23 @@
 import SwiftUI
 
 struct TallyApp: App {
+  private static let sidebarWidth: CGFloat = 240
+  private static let minimumWindowSize = CGSize(width: 900, height: 520)
+
   @State private var model = TallyModel()
 
   var body: some Scene {
-    WindowGroup("Tally") {
+    Window("Tally", id: "tally") {
       HStack(spacing: 0) {
         CountView(count: model.count, agentState: model.terminal.agentState)
-          .frame(width: 240)
+          .frame(width: Self.sidebarWidth)
 
         TerminalView(session: model.terminal)
       }
-      .frame(minWidth: 900, minHeight: 520)
+      .frame(minWidth: Self.minimumWindowSize.width, minHeight: Self.minimumWindowSize.height)
+      .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+        model.stop()
+      }
     }
-  }
-}
-
-struct CountView: View {
-  let count: Int
-  let agentState: TerminalSession.AgentState
-
-  var body: some View {
-    VStack(spacing: 16) {
-      Text(count, format: .number)
-        .font(.system(.largeTitle, design: .rounded, weight: .bold))
-        .monospacedDigit()
-        .contentTransition(.numericText())
-        .animation(.default, value: count)
-
-      Label(agentState.title, systemImage: agentState.symbol)
-        .font(.headline)
-        .foregroundStyle(.secondary)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding()
   }
 }

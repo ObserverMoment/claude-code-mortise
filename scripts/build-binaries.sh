@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Builds the prebuilt parts that apps download instead of building: patched GhosttyKit, Ghostty's resources and zmx.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,8 +31,14 @@ fetch_ghostty() {
     exit 1
   fi
 
+  local patches=("${repo_root}"/patches/ghostty/*.patch)
+  if [ ! -e "${patches[0]}" ]; then
+    echo "error: no patches in ${repo_root}/patches/ghostty" >&2
+    exit 1
+  fi
+
   local patch
-  for patch in "${repo_root}"/patches/ghostty/*.patch; do
+  for patch in "${patches[@]}"; do
     git -C "${ghostty_source}" apply "${patch}"
   done
 }
