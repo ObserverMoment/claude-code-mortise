@@ -165,14 +165,14 @@ final class TerminalSurfaceView: NSView {
     var config = ghostty_surface_config_new()
     config.platform_tag = GHOSTTY_PLATFORM_MACOS
     config.platform = ghostty_platform_u(macos: ghostty_platform_macos_s(nsview: Unmanaged.passUnretained(view).toOpaque()))
-    config.scale_factor = NSScreen.main?.backingScaleFactor ?? 2
+    config.scale_factor = Double(NSScreen.main?.backingScaleFactor ?? 2)
     config.context = GHOSTTY_SURFACE_CONTEXT_WINDOW
 
     let strings = CStrings()
     defer { strings.free() }
 
-    config.command = strings.make(session.command)
-    config.initial_input = strings.make(session.initialInput)
+    config.command = strings.makeOptional(session.command)
+    config.initial_input = strings.makeOptional(session.initialInput)
 
     var environment = session.environment.map { ghostty_env_var_s(key: strings.make($0.key), value: strings.make($0.value)) }
     let wrapper: [UnsafePointer<CChar>?] = session.commandWrapper.map { strings.make($0) }
@@ -199,7 +199,7 @@ private final class CStrings {
     return UnsafePointer(copy)
   }
 
-  func make(_ string: String?) -> UnsafePointer<CChar>? {
+  func makeOptional(_ string: String?) -> UnsafePointer<CChar>? {
     string.map { make($0) }
   }
 

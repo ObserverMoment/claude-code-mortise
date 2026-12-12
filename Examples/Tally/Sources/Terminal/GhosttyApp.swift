@@ -22,13 +22,13 @@ final class GhosttyApp {
     var runtime = ghostty_runtime_config_s(
       userdata: nil,
       supports_selection_clipboard: false,
-      wakeup_cb: { _ in Self.onMainActor { GhosttyApp.shared.tick() } },
+      wakeup_cb: { _ in GhosttyApp.onMainActor { GhosttyApp.shared.tick() } },
       action_cb: { _, _, _ in false },
       read_clipboard_cb: { _, _, _, _, _, _ in GHOSTTY_CLIPBOARD_READ_UNSUPPORTED },
       confirm_read_clipboard_cb: { _, _, _, _ in },
       write_clipboard_cb: { _, _, contents, count, _ in
-        let text = Self.plainText(in: contents, count: count)
-        Self.onMainActor { Self.copy(text) }
+        let text = GhosttyApp.plainText(in: contents, count: count)
+        GhosttyApp.onMainActor { GhosttyApp.copy(text) }
       },
       close_surface_cb: { _, _ in }
     )
