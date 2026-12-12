@@ -171,6 +171,7 @@ final class TerminalSurfaceView: NSView {
     let strings = CStrings()
     defer { strings.free() }
 
+    config.working_directory = strings.make(session.workingDirectory)
     config.command = strings.makeOptional(session.command)
     config.initial_input = strings.makeOptional(session.initialInput)
 

@@ -45,6 +45,7 @@ final class TerminalSession {
   private(set) var agentState = AgentState.notRunning
 
   let surfaceID: UUID
+  let workingDirectory = TallyFile.folder.path(percentEncoded: false)
   let environment: [String: String]
   let command: String?
   let commandWrapper: [String]
@@ -54,6 +55,7 @@ final class TerminalSession {
 
   init(socketPath: String?) {
     surfaceID = Self.persistentSurfaceID()
+    try? FileManager.default.createDirectory(at: TallyFile.folder, withIntermediateDirectories: true)
     environment = MortiseApp.host.tabEnvironment(socketPath: socketPath)
 
     let sessionID = ZmxSessionID.make(surfaceID: surfaceID)

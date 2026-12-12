@@ -2,10 +2,12 @@ import ClaudeMortise
 import Foundation
 
 nonisolated enum TallyFile {
+  static var folder: URL {
+    URL.applicationSupportDirectory.appending(path: MortiseApp.host.slug, directoryHint: .isDirectory)
+  }
+
   static var url: URL {
-    URL.applicationSupportDirectory
-      .appending(path: MortiseApp.host.slug, directoryHint: .isDirectory)
-      .appending(path: "count", directoryHint: .notDirectory)
+    folder.appending(path: "count", directoryHint: .notDirectory)
   }
 
   static func read() -> Int {
@@ -15,7 +17,7 @@ nonisolated enum TallyFile {
   }
 
   static func write(_ count: Int) throws {
-    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try String(count).write(to: url, atomically: true, encoding: .utf8)
   }
 }
