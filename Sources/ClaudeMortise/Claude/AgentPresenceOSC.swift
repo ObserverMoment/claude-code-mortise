@@ -9,6 +9,7 @@ public nonisolated enum AgentPresenceOSC {
   public static let effortField = "effort"
   public static let configDirectoryField = "configDirectory"
   public static let transcriptPathField = "transcriptPath"
+  public static let endReasonField = "endReason"
   static let kindField = "kind"
   static let titleField = "title"
   static let bodyField = "body"
@@ -27,6 +28,7 @@ public nonisolated enum AgentPresenceOSC {
     public let effort: String?
     public let configDirectory: String?
     public let transcriptPath: String?
+    public let endReason: String?
   }
 
   public static func parse(id: String, metadata: String) -> Signal? {
@@ -46,6 +48,7 @@ public nonisolated enum AgentPresenceOSC {
       effort: parseSessionToken(fields[Substring(effortField)]),
       configDirectory: parseSessionPath(fields[Substring(configDirectoryField)]),
       transcriptPath: parseSessionPath(fields[Substring(transcriptPathField)]),
+      endReason: parseSessionToken(fields[Substring(endReasonField)]),
     )
   }
 

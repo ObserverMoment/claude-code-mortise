@@ -14,6 +14,9 @@ nonisolated extension AgentPresenceOSC {
 
   static let maxMessageIDLength = 64
 
+  static let promptKind = "prompt"
+  public static let promptBodyKey = "prompt"
+
   public struct MailChunk: Equatable, Sendable {
     public let agent: String
     public let messageID: String
@@ -26,8 +29,16 @@ nonisolated extension AgentPresenceOSC {
     parseFields(metadata)?[Substring(kindField)] == Substring(mailKind)
   }
 
+  public static func isPromptMetadata(_ metadata: String) -> Bool {
+    parseFields(metadata)?[Substring(kindField)] == Substring(promptKind)
+  }
+
   public static func parseMailChunk(id: String, metadata: String) -> MailChunk? {
     parseChunk(id: id, metadata: metadata, kind: mailKind)
+  }
+
+  public static func parsePromptChunk(id: String, metadata: String) -> MailChunk? {
+    parseChunk(id: id, metadata: metadata, kind: promptKind)
   }
 
   static func parseChunk(id: String, metadata: String, kind: String) -> MailChunk? {
@@ -66,10 +77,18 @@ nonisolated extension AgentPresenceOSC {
     "\(lastMessageRawTextName)=$(\(bodyExtractShell(source: "$__in", bodyKey: mailBodyKey)))"
 
   static func emitLastMessageMailShell(fallback: String) -> String {
+    emitLastMessageShell(kind: mailKind, fallback: fallback)
+  }
+
+  static func emitLastMessageShell(kind: String, fallback: String) -> String {
     emitChunkedShell(
-      kind: mailKind,
+      kind: kind,
       extract: #"printf '%s' "\#(lastMessageRawTextVariable)""#,
       fallback: fallback,
       id: sessionReportID)
+  }
+
+  static func emitPromptShell() -> String {
+    emitChunkedShell(kind: promptKind, bodyKey: promptBodyKey, fallback: nil)
   }
 }

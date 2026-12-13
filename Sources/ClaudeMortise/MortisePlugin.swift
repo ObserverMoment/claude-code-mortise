@@ -4,7 +4,7 @@ public nonisolated struct MortisePlugin: Equatable, Sendable {
   let directory: URL
   let files: [String: Data]
 
-  public init(app: MortiseApp, skill: String) throws {
+  public init(app: MortiseApp, skill: String, extraHooks: [String: [String]] = [:]) throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
 
@@ -12,7 +12,7 @@ public nonisolated struct MortisePlugin: Equatable, Sendable {
     directory = app.pluginDirectory
     files = [
       ".claude-plugin/plugin.json": try encoder.encode(manifest),
-      "hooks/hooks.json": try encoder.encode(HooksFile(hooks: ClaudeHooks.byEvent)),
+      "hooks/hooks.json": try encoder.encode(HooksFile(hooks: ClaudeHooks.byEvent(adding: extraHooks))),
       Self.skillPath(app.toolName): Data(skill.utf8),
     ]
   }

@@ -6,6 +6,11 @@ public nonisolated struct MailAssembler: Equatable, Sendable {
     public let body: String
   }
 
+  public enum Body: Equatable, Sendable {
+    case text
+    case object
+  }
+
   private struct Partial: Equatable, Sendable {
     let agent: String
     let total: Int
@@ -16,12 +21,16 @@ public nonisolated struct MailAssembler: Equatable, Sendable {
   static let maxPartials = 8
   static let maxDeliveredEntries = 2_048
 
+  private let body: Body
+
   private var partials: [String: Partial] = [:]
   private var started = 0
   private var deliveredEntryIDs: [String] = []
   private var deliveredEntryIDSet: Set<String> = []
 
-  public init() {}
+  public init(body: Body = .text) {
+    self.body = body
+  }
 
   public mutating func accept(_ chunk: AgentPresenceOSC.MailChunk) -> Completed? {
     let isTranscriptEntry = Self.isTranscriptEntryID(chunk.messageID)
@@ -72,6 +81,9 @@ public nonisolated struct MailAssembler: Equatable, Sendable {
   }
 
   private func decode(_ joined: String) -> String? {
-    AgentPresenceOSC.decodeMailBody(joined)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    switch body {
+    case .text: AgentPresenceOSC.decodeMailBody(joined)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    case .object: AgentPresenceOSC.decodeObjectBody(joined)
+    }
   }
 }

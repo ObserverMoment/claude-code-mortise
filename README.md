@@ -133,6 +133,10 @@ try MortisePlugin(app: .host, tool: MyTool.self).write()
 
 To write the skill yourself, pass it instead: `MortisePlugin(app: .host, skill: markdown)`.
 
+To add hooks of your own, pass `extraHooks`, which maps a Claude Code hook event name to shell commands:
+`MortisePlugin(app: .host, tool: MyTool.self, extraHooks: ["SessionStart": ["printf 'hello'"]])`. Each command
+becomes a hook of its own on that event, beside the package's.
+
 ### 6. Listen on the socket
 
 ```swift

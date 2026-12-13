@@ -14,14 +14,14 @@ struct MailAssemblerTests {
     }
   }
 
-  @Test func onlyMailKindMetadataIsMail() {
-    let mail = "kind=mail;id=42;seq=1;total=1;body=QQ=="
-    #expect(AgentPresenceOSC.isMailMetadata(mail))
-    #expect(AgentPresenceOSC.parseMailChunk(id: "claude", metadata: mail)?.body == "QQ==")
-
-    let prompt = mail.replacing("kind=mail", with: "kind=prompt")
-    #expect(!AgentPresenceOSC.isMailMetadata(prompt))
-    #expect(AgentPresenceOSC.parseMailChunk(id: "claude", metadata: prompt) == nil)
+  @Test func promptChunksParseOnlyAsPrompt() {
+    let metadata = "kind=prompt;id=42;seq=1;total=1;body=QQ=="
+    #expect(AgentPresenceOSC.isPromptMetadata(metadata))
+    #expect(!AgentPresenceOSC.isMailMetadata(metadata))
+    #expect(AgentPresenceOSC.parsePromptChunk(id: "claude", metadata: metadata)?.body == "QQ==")
+    #expect(AgentPresenceOSC.parseMailChunk(id: "claude", metadata: metadata) == nil)
+    let mail = metadata.replacing("kind=prompt", with: "kind=mail")
+    #expect(AgentPresenceOSC.parsePromptChunk(id: "claude", metadata: mail) == nil)
   }
 
   @Test func reassemblesChunksInAnyOrder() {
@@ -146,6 +146,38 @@ struct MailAssemblerTests {
     #expect(AgentPresenceOSC.parseMailChunk(id: "claude", metadata: "kind=mail;seq=1;total=1;body=QUJD") == nil)
   }
 
+  @Test func objectChunksReassembleToTheirJSONAndRejectAnythingElse() {
+    let json = #"{"questions":[{"question":"Q?","options":[]}]}"#
+    let base64 = Array(Data(json.utf8).base64EncodedString())
+    let slices = stride(from: 0, to: base64.count, by: 10).map { String(base64[$0..<min($0 + 10, base64.count)]) }
+    var assembler = MailAssembler(body: .object)
+
+    var completed: MailAssembler.Completed?
+    for (index, slice) in slices.enumerated() {
+      let metadata = "kind=question;id=7;seq=\(index + 1);total=\(slices.count);body=\(slice)"
+      #expect(AgentPresenceOSC.isQuestionMetadata(metadata))
+      #expect(!AgentPresenceOSC.isAnswerMetadata(metadata))
+      let chunk = AgentPresenceOSC.parseQuestionChunk(id: "claude", metadata: metadata)!
+      completed = assembler.accept(chunk)
+    }
+
+    #expect(completed == MailAssembler.Completed(agent: "claude", body: json))
+
+    let text = Data(#""hello""#.utf8).base64EncodedString()
+    var textAssembler = MailAssembler(body: .object)
+    #expect(
+      textAssembler.accept(
+        AgentPresenceOSC.MailChunk(agent: "claude", messageID: "8", index: 1, total: 1, body: text)) == nil)
+
+    let cut = Data(json.dropLast(2).utf8).base64EncodedString()
+    #expect(
+      textAssembler.accept(
+        AgentPresenceOSC.MailChunk(agent: "claude", messageID: "9", index: 1, total: 1, body: cut)) == nil)
+    #expect(
+      AgentPresenceOSC.parseAnswerChunk(id: "claude", metadata: "kind=answer;id=1;seq=1;total=1;body=e30=")?.body
+        == "e30=")
+  }
+
   @Test func orphanContinuationsDoNotMixIntoALaterMessage() {
     var assembler = MailAssembler()
     let lost = Self.chunks(for: "lost first half", width: 8)
@@ -172,5 +204,72 @@ struct MailAssemblerTests {
     }
 
     #expect(inFlight.dropFirst().compactMap { assembler.accept($0) }.map(\.body) == ["message in flight"])
+  }
+
+  @Test func aChunkIsRecognisedAndParsedOnlyAsItsOwnKind() {
+    let kinds = [
+      ChunkKind(name: "mail", isKind: AgentPresenceOSC.isMailMetadata, parse: AgentPresenceOSC.parseMailChunk),
+      ChunkKind(name: "prompt", isKind: AgentPresenceOSC.isPromptMetadata, parse: AgentPresenceOSC.parsePromptChunk),
+      ChunkKind(
+        name: "question", isKind: AgentPresenceOSC.isQuestionMetadata, parse: AgentPresenceOSC.parseQuestionChunk),
+      ChunkKind(name: "answer", isKind: AgentPresenceOSC.isAnswerMetadata, parse: AgentPresenceOSC.parseAnswerChunk),
+      ChunkKind(name: "plan", isKind: AgentPresenceOSC.isPlanMetadata, parse: AgentPresenceOSC.parsePlanChunk),
+      ChunkKind(name: "todo", isKind: AgentPresenceOSC.isToDoMetadata, parse: AgentPresenceOSC.parseToDoChunk),
+      ChunkKind(
+        name: "failure", isKind: AgentPresenceOSC.isTurnFailureMetadata,
+        parse: AgentPresenceOSC.parseTurnFailureChunk),
+    ]
+
+    for sent in kinds {
+      let metadata = "kind=\(sent.name);id=1;seq=1;total=1;body=e30="
+
+      for kind in kinds {
+        let isSentKind = kind.name == sent.name
+        #expect(kind.isKind(metadata) == isSentKind, "\(sent.name) read as \(kind.name)")
+        #expect((kind.parse("claude", metadata)?.body == "e30=") == isSentKind, "\(sent.name) parsed as \(kind.name)")
+      }
+    }
+
+    for kind in kinds {
+      #expect(!kind.isKind("kind=notify;title=QQ==;body=QQ=="))
+      #expect(!kind.isKind("event=busy"))
+    }
+  }
+
+  private struct ChunkKind {
+    let name: String
+    let isKind: (String) -> Bool
+    let parse: (String, String) -> AgentPresenceOSC.MailChunk?
+  }
+
+  private static func toDoMetadata(sending object: String, id: String, width: Int = 12) -> [String] {
+    let base64 = Array(Data(object.utf8).base64EncodedString())
+    let slices = stride(from: 0, to: base64.count, by: width).map { String(base64[$0..<min($0 + width, base64.count)]) }
+
+    return slices.enumerated().map { index, slice in
+      "kind=todo;id=\(id);seq=\(index + 1);total=\(slices.count);body=\(slice)"
+    }
+  }
+
+  @Test func toDoReportsSentSideBySideUnderTheirOwnIDsBothArriveWhole() {
+    let started = #"{"taskId":"1","status":"in_progress"}"#
+    let renamed = #"{"taskId":"2","subject":"Write tests"}"#
+    let startedChunks = Self.toDoMetadata(sending: started, id: "4101")
+    let renamedChunks = Self.toDoMetadata(sending: renamed, id: "4102")
+    #expect(startedChunks.count > 1)
+    #expect(startedChunks.count == renamedChunks.count)
+
+    var assembler = MailAssembler(body: .object)
+    let interleaved = zip(startedChunks, renamedChunks).flatMap { [$0, $1] }
+    let completed =
+      interleaved
+      .compactMap { AgentPresenceOSC.parseToDoChunk(id: "claude", metadata: $0) }
+      .compactMap { assembler.accept($0) }
+
+    #expect(
+      completed == [
+        MailAssembler.Completed(agent: "claude", body: started),
+        MailAssembler.Completed(agent: "claude", body: renamed),
+      ])
   }
 }

@@ -72,11 +72,40 @@ struct MortisePluginTests {
     let manifest = try Self.json(at: directory.appending(path: ".claude-plugin/plugin.json"))
     #expect(manifest["name"] as? String == "notes-dev")
 
-    let hooks = try #require(try Self.json(at: directory.appending(path: "hooks/hooks.json"))["hooks"] as? [String: Any])
+    let hooksFile = try Self.json(at: directory.appending(path: "hooks/hooks.json"))
+    let hooks = try #require(hooksFile["hooks"] as? [String: Any])
     #expect(Set(hooks.keys) == Set(ClaudeHooks.byEvent.keys))
 
     let skill = try String(contentsOf: directory.appending(path: MortisePlugin.skillPath("notes")), encoding: .utf8)
     #expect(skill == "# notes\n")
+  }
+
+  @Test func extraHooksJoinTheirEventAsGroupsOfTheirOwnAfterThePackagesHooks() throws {
+    let notice = "printf 'The context files are in %s' \"$NOTES_FILES\""
+    let packageSessionStart = try #require(ClaudeHooks.byEvent["SessionStart"])
+
+    let hooks = ClaudeHooks.byEvent(adding: ["SessionStart": [notice, "true"], "PostCompact": [notice]])
+
+    let added = [ClaudeHooks.Group(command: notice), ClaudeHooks.Group(command: "true")]
+    #expect(hooks["SessionStart"] == packageSessionStart + added)
+    #expect(hooks["PostCompact"] == [ClaudeHooks.Group(command: notice)])
+    #expect(hooks["Stop"] == ClaudeHooks.byEvent["Stop"])
+    #expect(added.allSatisfy { $0.matcher == nil && $0.hooks.map(\.timeout) == [ClaudeHookCommand.timeoutSeconds] })
+  }
+
+  @Test func thePluginWritesItsExtraHooksIntoTheHooksFile() throws {
+    let app = MortiseApp(name: "Notes", toolName: "notes")
+    let extraHooks = ["SessionStart": ["printf 'hello'"]]
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+
+    let plain = try MortisePlugin(app: app, skill: "")
+    let extended = try MortisePlugin(app: app, skill: "", extraHooks: extraHooks)
+
+    #expect(plain.files["hooks/hooks.json"] == (try encoder.encode(["hooks": ClaudeHooks.byEvent])))
+    #expect(
+      extended.files["hooks/hooks.json"] == (try encoder.encode(["hooks": ClaudeHooks.byEvent(adding: extraHooks)])))
+    #expect(plain.files["hooks/hooks.json"] != extended.files["hooks/hooks.json"])
   }
 
   @Test func writesIntoTheAppsOwnPluginFolder() throws {
