@@ -17,7 +17,7 @@ final class TerminalSession {
       case .awaitingInput: self = .needsInput
       case .sessionStart, .idle, .background, .error: self = .idle
       case .sessionEnd: self = .notRunning
-      case .modelSwitched: return nil
+      case .status: return nil
       }
     }
 

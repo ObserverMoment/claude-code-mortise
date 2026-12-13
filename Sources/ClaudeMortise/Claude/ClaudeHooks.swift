@@ -37,7 +37,6 @@ nonisolated enum ClaudeHooks {
 
     return [
       "SessionStart": [Group(command: ClaudeHookCommand.sessionStart())],
-      "PostModelSwitch": [Group(command: ClaudeHookCommand.modelSwitched())],
       "UserPromptSubmit": [Group(command: ClaudeHookCommand.promptSubmitted())],
       "PreToolUse": [
         Group(matcher: "", command: toolStarted),

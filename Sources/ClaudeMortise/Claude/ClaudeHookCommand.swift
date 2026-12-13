@@ -8,7 +8,7 @@ public nonisolated enum HookEvent: String, CaseIterable, Sendable {
   case error
   case compacting
   case promptSubmitted = "prompt_submitted"
-  case modelSwitched = "model_switched"
+  case status
 }
 
 nonisolated enum ClaudeHookCommand {
@@ -36,12 +36,12 @@ nonisolated enum ClaudeHookCommand {
 
   static func stop() -> String {
     let errorBranch =
-      "\(AgentPresenceOSC.emitShell(event: .error, metadataSuffixVariable: sessionMetadataVariable)); "
+      "\(AgentPresenceOSC.emitShell(event: .error)); "
       + "\(mailCurrentTurnTexts(skipsLastMessage: false)); "
       + errorNotifyShell
 
-    let background = AgentPresenceOSC.emitShell(event: .background, metadataSuffixVariable: sessionMetadataVariable)
-    let idle = AgentPresenceOSC.emitShell(event: .idle, metadataSuffixVariable: sessionMetadataVariable)
+    let background = AgentPresenceOSC.emitShell(event: .background)
+    let idle = AgentPresenceOSC.emitShell(event: .idle)
     let turnEndBranch =
       #"case "$__in" in \#(backgroundTasksInFlightPattern)) \#(background);; *) \#(idle);; esac; "#
       + "\(AgentPresenceOSC.lastMessageRawTextSnippet); "
@@ -60,7 +60,7 @@ nonisolated enum ClaudeHookCommand {
     quiet([
       AgentPresenceOSC.ttyResolveSnippet,
       AgentPresenceOSC.stopTranscriptProbeShell(),
-      AgentPresenceOSC.emitShell(event: .error, metadataSuffixVariable: sessionMetadataVariable),
+      AgentPresenceOSC.emitShell(event: .error),
       AgentPresenceOSC.lastMessageRawTextSnippet,
       mailCurrentTurnTexts(skipsLastMessage: true),
       AgentPresenceOSC.emitLastMessageTurnFailureShell(fallback: errorNotifyShell),
@@ -82,12 +82,15 @@ nonisolated enum ClaudeHookCommand {
     ])
   }
 
-  static func modelSwitched() -> String {
-    quiet([
+  // Claude Code reads the status line from settings.json in every session, so it reports only where a tab set the variable.
+  static func statusLine(whenSet tabVariable: String) -> String {
+    let reportStatus = quiet([
       AgentPresenceOSC.ttyResolveSnippet,
-      AgentPresenceOSC.switchedModelShell(),
-      AgentPresenceOSC.emitShell(event: .modelSwitched, metadataSuffixVariable: sessionMetadataVariable),
+      AgentPresenceOSC.statusLineShell(),
+      AgentPresenceOSC.emitShell(event: .status, metadataSuffixVariable: sessionMetadataVariable),
     ])
+
+    return #"[ -n "${\#(tabVariable):-}" ] && \#(reportStatus)"#
   }
 
   static func sessionEnd() -> String {

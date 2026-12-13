@@ -4,6 +4,8 @@ import Testing
 @testable import ClaudeMortise
 
 struct ClaudeHookCommandTests {
+  private let tabVariable = "MORTISE_TEST_TAB"
+
   @Test func compositeBusyCarriesOSCBusyEvent() {
     let command = ClaudeHookCommand.composite(
       events: [.busy], forwardStdinAsNotification: false)
@@ -398,7 +400,6 @@ struct ClaudeHookCommandTests {
       ClaudeHookCommand.stopFailure(),
       ClaudeHookCommand.sessionStart(),
       ClaudeHookCommand.sessionEnd(),
-      ClaudeHookCommand.modelSwitched(),
       ClaudeHookCommand.promptSubmitted(),
     ]
 
@@ -410,6 +411,14 @@ struct ClaudeHookCommandTests {
       #expect(!command.contains("$$"))
       #expect(command.contains("__tty=${1:-}; set +f"))
     }
+  }
+
+  @Test func theStatusLineCommandResolvesTheTTYOnceAndLetsOneAwkReadStdin() {
+    let command = ClaudeHookCommand.statusLine(whenSet: tabVariable)
+
+    #expect(command.ranges(of: "ps -o tty=").count == 1)
+    #expect(command.ranges(of: "awk").count == 1)
+    #expect(!command.contains("IFS= read -r __in"))
   }
 
   @Test func everyClaudeHookUsesTheSharedFailureDeadline() throws {
@@ -708,14 +717,13 @@ struct ClaudeHookCommandTests {
   }
 
   private func runStopHook(
-    transcriptPath: String?, lastMessage: String? = nil, effortLevel: String? = nil
+    transcriptPath: String?, lastMessage: String? = nil
   ) async throws -> String {
     let base: [String: String] = [:]
     let command = ClaudeHookCommand.stop()
     let pathField = transcriptPath.map { #","transcript_path":"\#($0)""# } ?? ""
     let messageField = lastMessage.map { #","last_assistant_message":"\#($0)""# } ?? ""
-    let effortField = effortLevel.map { #","effort":{"level":"\#($0)"}"# } ?? ""
-    let json = #"{"hook_event_name":"Stop","session_id":"S"\#(pathField)\#(messageField)\#(effortField)}"#
+    let json = #"{"hook_event_name":"Stop","session_id":"S"\#(pathField)\#(messageField)}"#
     return try await runHookCommandCapturingTTY(command, env: base, stdin: json)
   }
 
@@ -1722,99 +1730,22 @@ struct ClaudeHookCommandTests {
     #expect(assembler.accept(chunk)?.body == "all done")
   }
 
-  private static func assistantLine(model: String, effort: String? = nil) -> String {
-    let effortField = effort.map { #","effort":"\#($0)""# } ?? ""
-    return #"{"type":"assistant","sessionId":"S"\#(effortField),"#
-      + #""message":{"role":"assistant","model":"\#(model)","content":"x"}}"#
-  }
-
   private func runSessionStartHook(
-    transcriptPath: String?, givenModel: String? = nil, inheritedEffort: String? = nil,
-    configDirectory: String? = nil, environment: [String: String] = [:], agentLaunchArguments: [String]? = nil
+    transcriptPath: String?, configDirectory: String? = nil
   ) async throws -> String {
-    var env = environment
-    env["CLAUDE_EFFORT"] = inheritedEffort
+    var env: [String: String] = [:]
     env["CLAUDE_CONFIG_DIR"] = configDirectory
     let command = ClaudeHookCommand.sessionStart()
 
     let pathField = transcriptPath.map { #","transcript_path":"\#($0)""# } ?? ""
-    let modelField = givenModel.map { #","model":"\#($0)""# } ?? ""
-    let json = #"{"hook_event_name":"SessionStart","session_id":"S","source":"resume"\#(pathField)\#(modelField)}"#
+    let json = #"{"hook_event_name":"SessionStart","session_id":"S","source":"resume"\#(pathField)}"#
 
-    return try await runHookCommandCapturingTTY(
-      command, env: env, stdin: json, agentLaunchArguments: agentLaunchArguments)
+    return try await runHookCommandCapturingTTY(command, env: env, stdin: json)
   }
 
   private static func temporaryFolder() -> URL {
     URL(fileURLWithPath: NSTemporaryDirectory())
       .appending(path: "mortise-\(UUID().uuidString)", directoryHint: .isDirectory)
-  }
-
-  private func writeAccountSettings(savingEffort effort: String, for model: String, in account: URL) throws {
-    try FileManager.default.createDirectory(at: account, withIntermediateDirectories: true)
-
-    let savedEffort = ["modelSettings": [model: ["effortLevel": effort]]]
-    let settings = try JSONSerialization.data(withJSONObject: savedEffort, options: .prettyPrinted)
-    try settings.write(to: account.appendingPathComponent("settings.json"))
-  }
-
-  @Test func stopCarriesModelAndEffortFromTheLastAssistantLine() async throws {
-    let transcript = try writeTranscript([
-      Self.transcriptLine(type: "user"),
-      Self.assistantLine(model: "claude-fable-5-1", effort: "high"),
-    ])
-    defer { try? FileManager.default.removeItem(at: transcript) }
-
-    let tty = try await runStopHook(transcriptPath: transcript.path)
-    #expect(tty.contains("event=idle"))
-    #expect(tty.contains("model=claude-fable-5-1"))
-    #expect(tty.contains("effort=high"))
-    let signal = try #require(Self.parsePresence(fromTTY: tty))
-    #expect(signal.model == "claude-fable-5-1")
-    #expect(signal.effort == "high")
-  }
-
-  @Test func stopReportsTheLatestModelAfterASwitch() async throws {
-    let transcript = try writeTranscript([
-      Self.assistantLine(model: "claude-old-1", effort: "low"),
-      Self.transcriptLine(type: "user"),
-      Self.assistantLine(model: "claude-fable-5-1", effort: "high"),
-    ])
-    defer { try? FileManager.default.removeItem(at: transcript) }
-
-    let signal = try #require(Self.parsePresence(fromTTY: try await runStopHook(transcriptPath: transcript.path)))
-    #expect(signal.model == "claude-fable-5-1")
-    #expect(signal.effort == "high")
-  }
-
-  @Test func stopOmitsModelWhenTranscriptMissing() async throws {
-    let missing = URL(fileURLWithPath: NSTemporaryDirectory())
-      .appendingPathComponent("mortise-missing-\(UUID().uuidString).jsonl")
-    let tty = try await runStopHook(transcriptPath: missing.path)
-    #expect(tty.contains("event=idle"))
-    #expect(!tty.contains("model="))
-    #expect(!tty.contains("effort="))
-  }
-
-  @Test func stopOmitsSessionFieldsTheTranscriptDoesNotCarry() async throws {
-    let transcript = try writeTranscript([Self.transcriptLine(type: "assistant")])
-    defer { try? FileManager.default.removeItem(at: transcript) }
-
-    let tty = try await runStopHook(transcriptPath: transcript.path)
-    #expect(tty.contains("event=idle"))
-    #expect(!tty.contains("model="))
-    #expect(!tty.contains("effort="))
-  }
-
-  @Test func stopDropsAModelOutsideTheWireAlphabetButKeepsEffort() async throws {
-    let transcript = try writeTranscript([Self.assistantLine(model: "bad;model", effort: "high")])
-    defer { try? FileManager.default.removeItem(at: transcript) }
-
-    let tty = try await runStopHook(transcriptPath: transcript.path)
-    #expect(tty.contains("event=idle"))
-    #expect(!tty.contains("model="))
-    let signal = try #require(Self.parsePresence(fromTTY: tty))
-    #expect(signal.effort == "high")
   }
 
   private static func apiErrorAssistantLine(text: String? = nil) -> String {
@@ -1823,70 +1754,29 @@ struct ClaudeHookCommandTests {
       + #""message":{"role":"assistant","model":"<synthetic>","content":\#(content)},"uuid":"e-1"}"#
   }
 
-  @Test func stopErrorBranchAlsoCarriesTheSessionModel() async throws {
-    let transcript = try writeTranscript([
-      Self.assistantLine(model: "claude-fable-5-1", effort: "high"),
-      Self.apiErrorAssistantLine(),
-    ])
-    defer { try? FileManager.default.removeItem(at: transcript) }
-
-    let tty = try await runStopHook(transcriptPath: transcript.path)
-    #expect(tty.contains("event=error"))
-    let signal = try #require(Self.parsePresence(fromTTY: tty))
-    #expect(signal.eventRawValue == "error")
-    #expect(signal.model == "claude-fable-5-1")
-  }
-
-  @Test func stopDropsOverLongOrNonAlphabetTokensBeforeTheWire() async throws {
-    let transcript = try writeTranscript([
-      Self.assistantLine(model: String(repeating: "m", count: 65), effort: "hi gh")
-    ])
-    defer { try? FileManager.default.removeItem(at: transcript) }
-
-    let tty = try await runStopHook(transcriptPath: transcript.path)
-    #expect(tty.contains("event=idle"))
-    #expect(!tty.contains("model="))
-    #expect(!tty.contains("effort="))
-  }
-
   @Test func stopTreatsAnEmptyTranscriptAsUnknown() async throws {
     let transcript = try writeTranscript([])
     defer { try? FileManager.default.removeItem(at: transcript) }
 
     let tty = try await runStopHook(transcriptPath: transcript.path)
     #expect(tty.contains("event=idle"))
-    #expect(!tty.contains("model="))
     #expect(!tty.contains(";;"))
   }
 
   @Test func stopOnlyReadsTheTranscriptTail() async throws {
-    let paddingLine = Self.transcriptLine(type: "user")
-    let paddingCount = AgentPresenceOSC.transcriptTailBytes / (paddingLine.utf8.count + 1) + 50
-    let padding = Array(repeating: paddingLine, count: paddingCount)
-    let transcript = try writeTranscript([Self.assistantLine(model: "claude-fable-5-1", effort: "high")] + padding)
+    let lineTheProbeSkips = Self.transcriptLine(type: "system")
+    let paddingCount = AgentPresenceOSC.transcriptTailBytes / (lineTheProbeSkips.utf8.count + 1) + 50
+    let padding = Array(repeating: lineTheProbeSkips, count: paddingCount)
+    let transcript = try writeTranscript([Self.transcriptLine(type: "assistant", isApiError: true)] + padding)
     defer { try? FileManager.default.removeItem(at: transcript) }
 
     let tty = try await runStopHook(transcriptPath: transcript.path)
     #expect(tty.contains("event=idle"))
-    #expect(!tty.contains("model="))
-  }
-
-  @Test func sessionStartCarriesModelFromTheResumedTranscript() async throws {
-    let transcript = try writeTranscript([Self.assistantLine(model: "claude-fable-5-1", effort: "high")])
-    defer { try? FileManager.default.removeItem(at: transcript) }
-
-    let tty = try await runSessionStartHook(transcriptPath: transcript.path)
-    #expect(tty.contains("event=session_start"))
-    #expect(tty.contains("model=claude-fable-5-1"))
-
-    let signal = try #require(Self.parsePresence(fromTTY: tty))
-    #expect(signal.eventRawValue == "session_start")
-    #expect(signal.model == "claude-fable-5-1")
-    #expect(signal.effort == "high")
+    #expect(!tty.contains("event=error"))
   }
 
   @Test func sessionStartCarriesTheAccountFolderAndTranscriptPath() async throws {
-    let transcript = try writeTranscript([Self.assistantLine(model: "claude-fable-5-2", effort: "high")])
+    let transcript = try writeTranscript([Self.transcriptLine(type: "assistant")])
     defer { try? FileManager.default.removeItem(at: transcript) }
 
     let tty = try await runSessionStartHook(
@@ -1895,11 +1785,10 @@ struct ClaudeHookCommandTests {
     let signal = try #require(Self.parsePresence(fromTTY: tty))
     #expect(signal.configDirectory == "/Users/r/.claude work")
     #expect(signal.transcriptPath == transcript.path)
-    #expect(signal.model == "claude-fable-5-2")
   }
 
   @Test func sessionStartLeavesOutTheAccountFolderWhenClaudeCodeUsesItsDefault() async throws {
-    let transcript = try writeTranscript([Self.assistantLine(model: "claude-fable-5-2", effort: "high")])
+    let transcript = try writeTranscript([Self.transcriptLine(type: "assistant")])
     defer { try? FileManager.default.removeItem(at: transcript) }
 
     let tty = try await runSessionStartHook(transcriptPath: transcript.path)
@@ -1921,8 +1810,7 @@ struct ClaudeHookCommandTests {
   @Test func sessionStartWithoutTranscriptPathEmitsThePlainEvent() async throws {
     let tty = try await runSessionStartHook(transcriptPath: nil)
     #expect(tty.contains("event=session_start"))
-    #expect(!tty.contains("model="))
-    #expect(!tty.contains("effort="))
+    #expect(!tty.contains("transcriptPath="))
     #expect(!tty.contains("event=error"))
   }
 
@@ -1935,296 +1823,100 @@ struct ClaudeHookCommandTests {
     #expect(!tty.contains("event=error"))
   }
 
-  // Claude Code sets CLAUDE_EFFORT for later hooks only, so at SessionStart it is always one inherited from a parent.
-  @Test func sessionStartOfANewSessionCarriesTheGivenModelButNoInheritedEffort() async throws {
-    let tty = try await runSessionStartHook(
-      transcriptPath: nil, givenModel: "claude-fable-5-2", inheritedEffort: "xhigh")
-
-    let signal = try #require(Self.parsePresence(fromTTY: tty))
-    #expect(signal.eventRawValue == "session_start")
-    #expect(signal.model == "claude-fable-5-2")
-    #expect(signal.effort == nil)
+  private func runStatusLineCommand(modelID: String?, effortLevel: String? = nil) async throws -> String {
+    let base = [tabVariable: "1"]
+    let command = ClaudeHookCommand.statusLine(whenSet: tabVariable)
+    let modelField = modelID.map { #","model":{"id":"\#($0)","display_name":"Opus 5.5"}"# } ?? ""
+    let effortField = effortLevel.map { #","effort":{"level":"\#($0)"}"# } ?? ""
+    let json = #"{"session_id":"S","transcript_path":"/tmp/t.jsonl"\#(modelField)\#(effortField)}"#
+    return try await runHookCommandCapturingTTY(command, env: base, stdin: json)
   }
 
-  @Test(arguments: [["--effort", "high"], ["--model", "opus", "--effort=high", "a prompt"]])
-  func sessionStartTakesTheEffortClaudeCodeWasLaunchedWith(agentLaunchArguments: [String]) async throws {
-    let tty = try await runSessionStartHook(
-      transcriptPath: nil, givenModel: "claude-fable-5-2", agentLaunchArguments: agentLaunchArguments)
-
-    #expect(try #require(Self.parsePresence(fromTTY: tty)).effort == "high")
-  }
-
-  @Test func sessionStartTakesNoEffortFromLaunchWordsThatAreNoEffortLevel() async throws {
-    let tty = try await runSessionStartHook(
-      transcriptPath: nil, givenModel: "claude-fable-5-2", agentLaunchArguments: ["add an --effort flag to the CLI"])
-
-    #expect(try #require(Self.parsePresence(fromTTY: tty)).effort == nil)
-  }
-
-  @Test func sessionStartTakesTheEffortSavedForTheModelInTheAccountsSettings() async throws {
-    let account = Self.temporaryFolder()
-    defer { try? FileManager.default.removeItem(at: account) }
-    try writeAccountSettings(savingEffort: "xhigh", for: "claude-fable-5-2", in: account)
-
-    let tty = try await runSessionStartHook(
-      transcriptPath: nil, givenModel: "claude-fable-5-2", configDirectory: account.path)
-
-    #expect(try #require(Self.parsePresence(fromTTY: tty)).effort == "xhigh")
-  }
-
-  @Test func sessionStartTakesTheSavedEffortFromClaudeCodesDefaultFolderWhenNoAccountIsPicked() async throws {
-    let home = Self.temporaryFolder()
-    defer { try? FileManager.default.removeItem(at: home) }
-    try writeAccountSettings(savingEffort: "low", for: "claude-fable-5-2", in: home.appending(path: ".claude"))
-
-    let tty = try await runSessionStartHook(
-      transcriptPath: nil, givenModel: "claude-fable-5-2", environment: ["HOME": home.path])
-
-    #expect(try #require(Self.parsePresence(fromTTY: tty)).effort == "low")
-  }
-
-  @Test(arguments: ["auto", "high;x", "{}"])
-  func sessionStartTakesNoSavedEffortThatIsNoEffortLevel(savedEffort: String) async throws {
-    let account = Self.temporaryFolder()
-    defer { try? FileManager.default.removeItem(at: account) }
-    try writeAccountSettings(savingEffort: savedEffort, for: "claude-fable-5-2", in: account)
-
-    let tty = try await runSessionStartHook(
-      transcriptPath: nil, givenModel: "claude-fable-5-2", configDirectory: account.path)
-
-    let signal = try #require(Self.parsePresence(fromTTY: tty))
-    #expect(signal.effort == nil)
-    #expect(signal.model == "claude-fable-5-2")
-  }
-
-  @Test func sessionStartSendsNoEffortFromAnUnreadableAccountSettingsFile() async throws {
-    let account = Self.temporaryFolder()
-    defer { try? FileManager.default.removeItem(at: account) }
-    try FileManager.default.createDirectory(at: account, withIntermediateDirectories: true)
-    try #"{"modelSettings":{"claude-fable-5-2":{"effortLevel":"high""#.write(
-      to: account.appendingPathComponent("settings.json"), atomically: true, encoding: .utf8)
-
-    let tty = try await runSessionStartHook(
-      transcriptPath: nil, givenModel: "claude-fable-5-2", configDirectory: account.path)
-
-    #expect(try #require(Self.parsePresence(fromTTY: tty)).effort == nil)
-  }
-
-  @Test func sessionStartTakesTheSavedEffortOverTheResumedTranscripts() async throws {
-    let transcript = try writeTranscript([Self.assistantLine(model: "claude-fable-5-2", effort: "low")])
-    let account = Self.temporaryFolder()
-    defer {
-      try? FileManager.default.removeItem(at: transcript)
-      try? FileManager.default.removeItem(at: account)
-    }
-    try writeAccountSettings(savingEffort: "xhigh", for: "claude-fable-5-2", in: account)
-
-    let tty = try await runSessionStartHook(
-      transcriptPath: transcript.path, givenModel: "claude-fable-5-2", configDirectory: account.path)
-
-    #expect(try #require(Self.parsePresence(fromTTY: tty)).effort == "xhigh")
-  }
-
-  @Test func sessionStartIgnoresAnEffortSavedForAnotherModel() async throws {
-    let account = Self.temporaryFolder()
-    defer { try? FileManager.default.removeItem(at: account) }
-    try writeAccountSettings(savingEffort: "xhigh", for: "claude-opus-5-5", in: account)
-
-    let tty = try await runSessionStartHook(
-      transcriptPath: nil, givenModel: "claude-fable-5-2", configDirectory: account.path)
-
-    #expect(try #require(Self.parsePresence(fromTTY: tty)).effort == nil)
-  }
-
-  @Test func sessionStartRanksTheEffortLevelVariableOverTheLaunchFlagOverTheSavedEffort() async throws {
-    let account = Self.temporaryFolder()
-    defer { try? FileManager.default.removeItem(at: account) }
-    try writeAccountSettings(savingEffort: "low", for: "claude-fable-5-2", in: account)
-
-    let flagOverSaved = try await runSessionStartHook(
-      transcriptPath: nil, givenModel: "claude-fable-5-2", configDirectory: account.path,
-      agentLaunchArguments: ["--effort", "high"])
-    let variableOverFlag = try await runSessionStartHook(
-      transcriptPath: nil, givenModel: "claude-fable-5-2", configDirectory: account.path,
-      environment: [AgentPresenceOSC.effortLevelEnvVar: "max"], agentLaunchArguments: ["--effort", "high"])
-
-    #expect(try #require(Self.parsePresence(fromTTY: flagOverSaved)).effort == "high")
-    #expect(try #require(Self.parsePresence(fromTTY: variableOverFlag)).effort == "max")
-  }
-
-  @Test func sessionStartLeavesTheModelDefaultToTheAppWhenTheEffortLevelVariableIsAuto() async throws {
-    let account = Self.temporaryFolder()
-    defer { try? FileManager.default.removeItem(at: account) }
-    try writeAccountSettings(savingEffort: "low", for: "claude-fable-5-2", in: account)
-
-    let tty = try await runSessionStartHook(
-      transcriptPath: nil, givenModel: "claude-fable-5-2", configDirectory: account.path,
-      environment: [AgentPresenceOSC.effortLevelEnvVar: "auto"], agentLaunchArguments: ["--effort", "high"])
-
-    #expect(try #require(Self.parsePresence(fromTTY: tty)).effort == nil)
-  }
-
-  @Test func sessionStartReadsTheGivenModelFromPrettyPrintedStdin() async throws {
+  @Test func sessionStartCarriesTheModelClaudeCodeStartedWithoutItsContextWindowSuffix() async throws {
     let env: [String: String] = [:]
-    let json = "{\n  \"hook_event_name\": \"SessionStart\",\n  \"model\": \"claude-fable-5-2\"\n}"
+    let json = #"{"hook_event_name":"SessionStart","model":"claude-fable-5-2[1m]"}"#
 
     let tty = try await runHookCommandCapturingTTY(
       ClaudeHookCommand.sessionStart(), env: env, stdin: json)
 
-    #expect(try #require(Self.parsePresence(fromTTY: tty)).model == "claude-fable-5-2")
-  }
-
-  @Test func sessionStartPrefersTheGivenModelAndKeepsTheResumedTranscriptsEffort() async throws {
-    let transcript = try writeTranscript([Self.assistantLine(model: "claude-old-1", effort: "low")])
-    defer { try? FileManager.default.removeItem(at: transcript) }
-
-    let tty = try await runSessionStartHook(
-      transcriptPath: transcript.path, givenModel: "claude-fable-5-2", inheritedEffort: "high")
-
     let signal = try #require(Self.parsePresence(fromTTY: tty))
     #expect(signal.model == "claude-fable-5-2")
-    #expect(signal.effort == "low")
+    #expect(signal.effort == nil)
   }
 
-  @Test func sessionStartDropsTheContextWindowSuffixOfTheGivenModel() async throws {
-    let tty = try await runSessionStartHook(transcriptPath: nil, givenModel: "claude-opus-5-5[1m]")
+  @Test func statusLineCarriesTheModelIDAndEffortLevelFromClaudeCodesStatus() async throws {
+    let tty = try await runStatusLineCommand(modelID: "claude-opus-5-5", effortLevel: "xhigh")
+
+    let signal = try #require(Self.parsePresence(fromTTY: tty))
+    #expect(signal.eventRawValue == "status")
+    #expect(signal.model == "claude-opus-5-5")
+    #expect(signal.effort == "xhigh")
+  }
+
+  @Test func statusLineReportsNothingOutsideATabThatSetsItsVariable() async throws {
+    let json = #"{"session_id":"S","model":{"id":"claude-opus-5-5"},"effort":{"level":"high"}}"#
+
+    let tty = try await runHookCommandCapturingTTY(
+      ClaudeStatusLine.command(whenSet: tabVariable), env: [:], stdin: json)
+
+    #expect(tty.isEmpty)
+  }
+
+  @Test func noHookReportsAModelSwitchBecauseTheStatusLineCarriesTheModel() {
+    #expect(ClaudeHooks.byEvent["PostModelSwitch"] == nil)
+  }
+
+  @Test func statusLineDropsTheContextWindowSuffixOfTheModelID() async throws {
+    let tty = try await runStatusLineCommand(modelID: "claude-opus-5-5[1m]")
 
     #expect(try #require(Self.parsePresence(fromTTY: tty)).model == "claude-opus-5-5")
   }
 
-  @Test func sessionStartFallsBackToTheTranscriptWhenWhatClaudeCodeGivesIsOutsideTheWireAlphabet() async throws {
-    let transcript = try writeTranscript([Self.assistantLine(model: "claude-fable-5-1", effort: "high")])
-    defer { try? FileManager.default.removeItem(at: transcript) }
+  @Test func statusLineReadsPrettyPrintedStatus() async throws {
+    let env = [tabVariable: "1"]
+    let json = """
+      {
+        "session_id": "S",
+        "model": {
+          "id": "claude-opus-5-5",
+          "display_name": "Opus 5.5"
+        },
+        "effort": {
+          "level": "high"
+        }
+      }
+      """
 
-    let tty = try await runSessionStartHook(transcriptPath: transcript.path, givenModel: "bad;model")
-
-    let signal = try #require(Self.parsePresence(fromTTY: tty))
-    #expect(signal.model == "claude-fable-5-1")
-    #expect(signal.effort == "high")
-  }
-
-  @Test func sessionStartDropsAnOverLongGivenModelBeforeTheWire() async throws {
-    let overLong = String(repeating: "m", count: AgentPresenceOSC.sessionTokenByteCap + 1)
-
-    let tty = try await runSessionStartHook(transcriptPath: nil, givenModel: overLong)
-
-    #expect(tty.contains("event=session_start"))
-    #expect(!tty.contains("model="))
-  }
-
-  @Test func sessionStartSendsNoControlOrNonASCIICharacterItIsGiven() async throws {
-    let unsafeModels = ["claude\u{1B}x", "claude\u{07}", "claude-f\u{EF}ble", #"claude\u001b"#]
-
-    for model in unsafeModels {
-      let tty = try await runSessionStartHook(transcriptPath: nil, givenModel: model)
-
-      #expect(tty.contains("event=session_start"))
-      #expect(!tty.contains("model="))
-      #expect(tty.unicodeScalars.filter { $0 == "\u{1B}" }.count == 2)
-      #expect(!tty.unicodeScalars.contains("\u{07}"))
-    }
-  }
-
-  @Test func stopTakesTheEffortClaudeCodeGivesOverTheTranscripts() async throws {
-    let transcript = try writeTranscript([Self.assistantLine(model: "claude-fable-5-1", effort: "high")])
-    defer { try? FileManager.default.removeItem(at: transcript) }
-
-    let tty = try await runStopHook(transcriptPath: transcript.path, effortLevel: "xhigh")
+    let tty = try await runHookCommandCapturingTTY(
+      ClaudeHookCommand.statusLine(whenSet: tabVariable), env: env, stdin: json)
 
     let signal = try #require(Self.parsePresence(fromTTY: tty))
-    #expect(signal.model == "claude-fable-5-1")
-    #expect(signal.effort == "xhigh")
-  }
-
-  @Test(arguments: [#"high;model=x"#, String(repeating: "h", count: 65), "hi\u{1B}gh", #"hi\"gh"#])
-  func stopKeepsTheTranscriptsEffortOverAGivenOneUnfitForTheWire(givenEffort: String) async throws {
-    let transcript = try writeTranscript([Self.assistantLine(model: "claude-fable-5-1", effort: "high")])
-    defer { try? FileManager.default.removeItem(at: transcript) }
-
-    let tty = try await runStopHook(transcriptPath: transcript.path, effortLevel: givenEffort)
-
-    let signal = try #require(Self.parsePresence(fromTTY: tty))
-    #expect(signal.effort == "high")
-    #expect(signal.model == "claude-fable-5-1")
-    #expect(!tty.contains("model=x"))
-  }
-
-  @Test func stopTakesNoEffortFromOneQuotedInTheLastMessage() async throws {
-    let transcript = try writeTranscript([Self.assistantLine(model: "claude-fable-5-1", effort: "high")])
-    defer { try? FileManager.default.removeItem(at: transcript) }
-
-    let tty = try await runStopHook(
-      transcriptPath: transcript.path, lastMessage: #"Set \"effort\":{\"level\":\"max\"} in the fixture."#)
-
-    #expect(try #require(Self.parsePresence(fromTTY: tty)).effort == "high")
-  }
-
-  @Test func stopTakesTheTranscriptsModelOverTheGivenOneAndNeverTheInheritedEffortVariable() async throws {
-    let transcript = try writeTranscript([Self.assistantLine(model: "claude-fable-5-1", effort: "high")])
-    defer { try? FileManager.default.removeItem(at: transcript) }
-
-    let env = ["CLAUDE_EFFORT": "max"]
-    let json =
-      #"{"hook_event_name":"Stop","session_id":"S","model":"claude-other-1","#
-      + #""transcript_path":"\#(transcript.path)"}"#
-    let tty = try await runHookCommandCapturingTTY(ClaudeHookCommand.stop(), env: env, stdin: json)
-
-    let signal = try #require(Self.parsePresence(fromTTY: tty))
-    #expect(signal.model == "claude-fable-5-1")
-    #expect(signal.effort == "high")
-  }
-
-  @Test func sessionStartSendsAGivenModelThatExactlyFillsItsByteCap() async throws {
-    let longest = String(repeating: "m", count: AgentPresenceOSC.sessionTokenByteCap)
-
-    let tty = try await runSessionStartHook(transcriptPath: nil, givenModel: longest)
-
-    #expect(try #require(Self.parsePresence(fromTTY: tty)).model == longest)
-  }
-
-  private func runModelSwitchedHook(toModel: String?) async throws -> String {
-    let base: [String: String] = [:]
-    let command = ClaudeHookCommand.modelSwitched()
-    let toModelField = toModel.map { #","to_model":"\#($0)""# } ?? ""
-    let json = #"{"hook_event_name":"PostModelSwitch","from_model":"claude-fable-5-2"\#(toModelField)}"#
-    return try await runHookCommandCapturingTTY(command, env: base, stdin: json)
-  }
-
-  @Test func modelSwitchedCarriesTheNewModelWithoutItsContextWindowSuffix() async throws {
-    let tty = try await runModelSwitchedHook(toModel: "claude-opus-5-5[1m]")
-
-    let signal = try #require(Self.parsePresence(fromTTY: tty))
-    #expect(signal.eventRawValue == "model_switched")
     #expect(signal.model == "claude-opus-5-5")
-    #expect(signal.effort == nil)
+    #expect(signal.effort == "high")
   }
 
   @Test(
     arguments: [
-      nil, "bad model;id", "claude-f\u{EF}ble", String(repeating: "m", count: AgentPresenceOSC.sessionTokenByteCap + 1),
-    ] as [String?])
-  func modelSwitchedWithoutAReadableModelEmitsThePlainEvent(toModel: String?) async throws {
-    let tty = try await runModelSwitchedHook(toModel: toModel)
+      (nil, nil),
+      ("bad model;id", "hi gh"),
+      ("claude-f\u{EF}ble", "x\u{1B}high"),
+      (String(repeating: "m", count: AgentPresenceOSC.sessionTokenByteCap + 1), nil),
+      (nil, String(repeating: "h", count: AgentPresenceOSC.sessionTokenByteCap + 1)),
+    ] as [(String?, String?)])
+  func statusLineWithoutAReadableModelOrEffortEmitsThePlainEvent(modelID: String?, effortLevel: String?) async throws {
+    let tty = try await runStatusLineCommand(modelID: modelID, effortLevel: effortLevel)
 
-    #expect(tty.contains("event=model_switched"))
+    #expect(tty.contains("event=status"))
     #expect(!tty.contains("model="))
+    #expect(!tty.contains("effort="))
   }
 
-  @Test func modelSwitchedSendsAModelThatExactlyFillsItsByteCap() async throws {
+  @Test func statusLineSendsAModelThatExactlyFillsItsByteCap() async throws {
     let longest = String(repeating: "m", count: AgentPresenceOSC.sessionTokenByteCap)
 
-    let tty = try await runModelSwitchedHook(toModel: longest)
+    let tty = try await runStatusLineCommand(modelID: longest)
 
     #expect(try #require(Self.parsePresence(fromTTY: tty)).model == longest)
-  }
-
-  @Test func claudePostModelSwitchHookReportsTheSwitch() throws {
-    let groups = ClaudeHooks.byEvent
-    let postModelSwitch = try #require(groups["PostModelSwitch"])
-    let command = try #require(Self.commandStrings(in: postModelSwitch).first)
-    #expect(command == ClaudeHookCommand.modelSwitched())
-    #expect(command.contains("]3008;start=claude;event=model_switched"))
-    #expect(!command.contains("jq"))
   }
 
   private func runSessionEndHook(reason: String?, closesStdin: Bool = true) async throws -> String {
@@ -2324,7 +2016,7 @@ struct ClaudeHookCommandTests {
       ClaudeHookCommand.stop(),
       ClaudeHookCommand.stopFailure(),
       ClaudeHookCommand.sessionStart(),
-      ClaudeHookCommand.modelSwitched(),
+      ClaudeHookCommand.statusLine(whenSet: tabVariable),
       ClaudeHookCommand.promptSubmitted(),
       ClaudeHookCommand.toolStarted(unannouncedTools: ["ExitPlanMode"]),
       ClaudeHookCommand.toolEnded(outcome: .succeeded),
@@ -2572,7 +2264,7 @@ struct ClaudeHookCommandTests {
 
   private func runHookCommandCapturingTTY(
     _ command: String, env: [String: String], stdin: String = "",
-    closesStdin: Bool = true, agentLaunchArguments: [String]? = nil
+    closesStdin: Bool = true
   ) async throws -> String {
     let workDir = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("mortise-hook-tty-\(UUID().uuidString)", isDirectory: true)
@@ -2584,22 +2276,14 @@ struct ClaudeHookCommandTests {
     let appendingLikeAStreamingTTY = ">> \(captureFile.path)"
     let patched = command.replacing(#"> "$__tty""#, with: appendingLikeAStreamingTTY)
 
-    // The hook reads the agent's launch flags off its parent; the trailing `:` stops that shell exec-ing the hook.
-    let hookUnderAgentLaunchedWithFlags = #"/bin/sh -c "$MORTISE_HOOK_UNDER_TEST"; :"#
     let process = Process()
     let shellAgentsSpawnHooksWith = URL(fileURLWithPath: "/bin/sh")
     process.executableURL = shellAgentsSpawnHooksWith
-    process.arguments =
-      agentLaunchArguments.map { ["-c", hookUnderAgentLaunchedWithFlags, "claude"] + $0 } ?? ["-c", patched]
+    process.arguments = ["-c", patched]
     process.currentDirectoryURL = workDir
 
     var environment = ProcessInfo.processInfo.environment
-    environment.removeValue(forKey: "CLAUDE_EFFORT")
     environment.removeValue(forKey: "CLAUDE_CONFIG_DIR")
-    environment.removeValue(forKey: AgentPresenceOSC.effortLevelEnvVar)
-    let homeWithoutClaudeSettings = workDir.path
-    environment["HOME"] = homeWithoutClaudeSettings
-    environment["MORTISE_HOOK_UNDER_TEST"] = patched
     for (key, value) in env { environment[key] = value }
     process.environment = environment
 

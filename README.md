@@ -142,6 +142,18 @@ To add hooks of your own, pass `extraHooks`, which maps a Claude Code hook event
 `MortisePlugin(app: .host, tool: MyTool.self, extraHooks: ["SessionStart": ["printf 'hello'"]])`. Each command
 becomes a hook of its own on that event, beside the package's.
 
+A plugin cannot set Claude Code's status line, and the session's model and effort are only reported there. To
+receive them as `status` signals, write this to the `statusLine` key of each Claude folder's `settings.json`,
+naming a variable the app sets in its own tabs, so sessions elsewhere report nothing:
+
+```swift
+[
+  "type": "command",
+  "command": ClaudeStatusLine.command(whenSet: "MYAPP_TAB_ID"),
+  "refreshInterval": ClaudeStatusLine.refreshIntervalSeconds,
+]
+```
+
 ### 6. Listen on the socket
 
 ```swift
