@@ -3,8 +3,11 @@ import Darwin
 public nonisolated enum AppSocketContract {
   public static let maxMessageSize = 262_144
   public static let deeplinkKey = "deeplink"
+  public static let queryKey = "query"
   public static let succeededKey = "ok"
   public static let errorKey = "error"
+  public static let dataKey = "data"
+  public static let createdIDKey = "id"
 
   static let socketFilePrefix = "pid-"
 

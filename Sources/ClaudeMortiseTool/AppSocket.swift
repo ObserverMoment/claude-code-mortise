@@ -2,7 +2,7 @@ import ClaudeMortise
 import Foundation
 
 public nonisolated struct AppSocket: Sendable {
-  static let replyTimeout: Duration = .seconds(10)
+  public static let replyTimeout: Duration = .seconds(10)
   static let launchTimeout: Duration = .seconds(10)
   static let launchPollInterval: Duration = .milliseconds(100)
 
@@ -12,21 +12,66 @@ public nonisolated struct AppSocket: Sendable {
     self.app = app
   }
 
-  public func send(deeplink: String) throws {
-    let path = try socketPath()
-    let request = try JSONSerialization.data(withJSONObject: [AppSocketContract.deeplinkKey: deeplink])
-    let reply = try SocketConnection.exchange(request, with: path, readTimeout: Self.replyTimeout)
+  @discardableResult
+  public func send(
+    deeplink: String,
+    replyTimeout: Duration = AppSocket.replyTimeout,
+    launchesApp: Bool = true
+  ) throws -> String? {
+    let request = [AppSocketContract.deeplinkKey: deeplink]
+    let reply = try exchange(request, replyTimeout: replyTimeout, launchesApp: launchesApp)
 
+    return try createdID(in: reply)
+  }
+
+  public func query(
+    _ resource: String,
+    parameters: [String: String] = [:],
+    replyTimeout: Duration = AppSocket.replyTimeout,
+    launchesApp: Bool = true
+  ) throws -> [[String: String]] {
+    let request = parameters.merging([AppSocketContract.queryKey: resource]) { _, resource in resource }
+    let reply = try exchange(request, replyTimeout: replyTimeout, launchesApp: launchesApp)
+
+    return try rows(in: reply)
+  }
+
+  func createdID(in reply: Data) throws -> String? {
+    try acceptedJSON(of: reply)[AppSocketContract.createdIDKey] as? String
+  }
+
+  func rows(in reply: Data) throws -> [[String: String]] {
+    guard let rows = try acceptedJSON(of: reply)[AppSocketContract.dataKey] as? [[String: String]] else {
+      throw unreadableReply
+    }
+
+    return rows
+  }
+
+  private func acceptedJSON(of reply: Data) throws -> [String: Any] {
     guard let json = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
       let succeeded = json[AppSocketContract.succeededKey] as? Bool
-    else { throw ToolFailure("\(app.name) sent a reply this command cannot read.") }
+    else { throw unreadableReply }
 
     guard succeeded else {
       throw ToolFailure(json[AppSocketContract.errorKey] as? String ?? "\(app.name) refused the command.")
     }
+
+    return json
   }
 
-  private func socketPath() throws -> String {
+  private var unreadableReply: ToolFailure {
+    ToolFailure("\(app.name) sent a reply this command cannot read.")
+  }
+
+  private func exchange(_ request: [String: String], replyTimeout: Duration, launchesApp: Bool) throws -> Data {
+    let path = try socketPath(launchesApp: launchesApp)
+    let data = try JSONSerialization.data(withJSONObject: request)
+
+    return try SocketConnection.exchange(data, with: path, readTimeout: replyTimeout)
+  }
+
+  private func socketPath(launchesApp: Bool) throws -> String {
     if let path = try socketFromTheTabThatRunsThisCommand() { return path }
 
     let directory = SocketDirectory(path: app.socketDirectory)
@@ -39,6 +84,8 @@ public nonisolated struct AppSocket: Sendable {
     }
 
     if let socket = sockets.first { return socket }
+
+    guard launchesApp else { throw ToolFailure("\(app.name) is not running.") }
 
     try launchApp()
     return try waitForSocket()

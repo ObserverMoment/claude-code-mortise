@@ -11,6 +11,14 @@ public nonisolated struct AppSocketReply: Equatable, Sendable {
     AppSocketServer.sendCommandResponse(clientFD: clientFD, ok: true)
   }
 
+  public func succeed(createdID: String) {
+    AppSocketServer.sendCommandResponse(clientFD: clientFD, ok: true, createdID: createdID)
+  }
+
+  public func succeed(rows: [[String: String]]) {
+    AppSocketServer.sendCommandResponse(clientFD: clientFD, ok: true, rows: rows)
+  }
+
   public func fail(_ message: String) {
     AppSocketServer.sendCommandResponse(clientFD: clientFD, ok: false, error: message)
   }
@@ -20,6 +28,7 @@ public nonisolated struct AppSocketReply: Equatable, Sendable {
 public final class AppSocketServer {
   public private(set) var socketPath: String?
   public var onDeeplink: ((URL, AppSocketReply) -> Void)?
+  public var onQuery: ((_ resource: String, _ parameters: [String: String], AppSocketReply) -> Void)?
 
   private let listenStopped = LockIsolated(false)
 
@@ -117,6 +126,7 @@ public final class AppSocketServer {
   public func shutdown() {
     listenStopped.setValue(true)
     onDeeplink = nil
+    onQuery = nil
 
     if let socketPath {
       unlink(socketPath)
@@ -170,9 +180,18 @@ public final class AppSocketServer {
 
   private static func dispatch(message: Message, to server: AppSocketServer?) {
     let reply = AppSocketReply(clientFD: message.clientFD)
-    guard let handler = server?.onDeeplink else { return reply.fail("Not ready.") }
 
-    handler(message.deeplinkURL, reply)
+    switch message.request {
+    case .command(let deeplinkURL):
+      guard let handler = server?.onDeeplink else { return reply.fail("Not ready.") }
+
+      handler(deeplinkURL, reply)
+
+    case .query(let resource, let parameters):
+      guard let handler = server?.onQuery else { return reply.fail("This app answers no queries.") }
+
+      handler(resource, parameters, reply)
+    }
   }
 
   private nonisolated static func writeAll(to fileDescriptor: Int32, data: Data) {
@@ -279,14 +298,27 @@ public final class AppSocketServer {
     return socketFD
   }
 
+  nonisolated enum Request: Equatable, Sendable {
+    case command(deeplinkURL: URL)
+    case query(resource: String, parameters: [String: String])
+  }
+
   nonisolated struct Message: Equatable, Sendable {
-    let deeplinkURL: URL
+    let request: Request
     let clientFD: Int32
   }
 
-  nonisolated static func sendCommandResponse(clientFD: Int32, ok succeeded: Bool, error: String? = nil) {
+  nonisolated static func sendCommandResponse(
+    clientFD: Int32,
+    ok succeeded: Bool,
+    error: String? = nil,
+    createdID: String? = nil,
+    rows: [[String: String]]? = nil
+  ) {
     var json: [String: Any] = [AppSocketContract.succeededKey: succeeded]
     if let error { json[AppSocketContract.errorKey] = error }
+    if let createdID { json[AppSocketContract.createdIDKey] = createdID }
+    if let rows { json[AppSocketContract.dataKey] = rows }
 
     guard let data = try? JSONSerialization.data(withJSONObject: json) else {
       socketLogger.warning("Failed to encode command response")
@@ -335,7 +367,7 @@ public final class AppSocketServer {
       return nil
     }
 
-    guard let message = parse(data: data) else {
+    guard let request = parse(data: data) else {
       if data.first == UInt8(ascii: "{") {
         sendCommandResponse(clientFD: clientFD, ok: false, error: "Malformed request.")
       } else {
@@ -345,7 +377,7 @@ public final class AppSocketServer {
       return nil
     }
 
-    return Message(deeplinkURL: message.deeplinkURL, clientFD: clientFD)
+    return Message(request: request, clientFD: clientFD)
   }
 
   nonisolated static func readPayload(
@@ -381,7 +413,7 @@ public final class AppSocketServer {
     }
   }
 
-  nonisolated static func parse(data: Data) -> Message? {
+  nonisolated static func parse(data: Data) -> Request? {
     guard let rawString = String(data: data, encoding: .utf8) else {
       socketLogger.warning("Dropped non-UTF8 CLI payload (\(data.count) bytes)")
       return nil
@@ -401,19 +433,28 @@ public final class AppSocketServer {
     return parseJSONMessage(data: data)
   }
 
-  private nonisolated static func parseJSONMessage(data: Data) -> Message? {
-    guard let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let deeplink = request[AppSocketContract.deeplinkKey] as? String
-    else {
+  private nonisolated static func parseJSONMessage(data: Data) -> Request? {
+    guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       socketLogger.warning("Failed to decode CLI message payload")
       return nil
     }
 
-    guard let url = URL(string: deeplink), url.scheme != nil else {
-      socketLogger.warning("Invalid CLI deeplink URL: \(deeplink)")
+    switch (json[AppSocketContract.queryKey], json[AppSocketContract.deeplinkKey]) {
+    case (let resource as String, nil):
+      let parameters = json.filter { $0.key != AppSocketContract.queryKey }.compactMapValues { $0 as? String }
+      return .query(resource: resource, parameters: parameters)
+
+    case (nil, let deeplink as String):
+      guard let url = URL(string: deeplink), url.scheme != nil else {
+        socketLogger.warning("Invalid CLI deeplink URL: \(deeplink)")
+        return nil
+      }
+
+      return .command(deeplinkURL: url)
+
+    default:
+      socketLogger.warning("CLI message needs one of a deeplink or a query")
       return nil
     }
-
-    return Message(deeplinkURL: url, clientFD: -1)
   }
 }

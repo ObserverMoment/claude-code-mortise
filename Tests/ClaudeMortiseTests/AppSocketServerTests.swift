@@ -22,10 +22,40 @@ struct AppSocketServerTests {
 
   @Test func parsesValidCommandMessage() {
     let json = #"{"deeplink":"example://settings/agents"}"#
-    let message = AppSocketServer.parse(data: Data(json.utf8))
+    let request = AppSocketServer.parse(data: Data(json.utf8))
 
-    #expect(message?.deeplinkURL.scheme == "example")
-    #expect(message?.deeplinkURL.host() == "settings")
+    #expect(request == .command(deeplinkURL: URL(string: "example://settings/agents")!))
+  }
+
+  @Test func rejectsCommandWithoutAScheme() {
+    let json = #"{"deeplink":"settings/agents"}"#
+    #expect(AppSocketServer.parse(data: Data(json.utf8)) == nil)
+  }
+
+  @Test func parsesValidQueryMessage() {
+    let json = #"{"query":"worktrees"}"#
+    let request = AppSocketServer.parse(data: Data(json.utf8))
+
+    #expect(request == .query(resource: "worktrees", parameters: [:]))
+  }
+
+  @Test func parsesQueryMessageWithParameters() {
+    let json = #"{"query":"tabs","worktreeID":"/tmp/repo/wt-1","limit":5,"all":true}"#
+    let request = AppSocketServer.parse(data: Data(json.utf8))
+
+    #expect(
+      request == .query(resource: "tabs", parameters: ["worktreeID": "/tmp/repo/wt-1"]),
+      "only top-level strings are parameters")
+  }
+
+  @Test func rejectsRequestWithBothQueryAndDeeplink() {
+    let json = #"{"query":"worktrees","deeplink":"example://settings/agents"}"#
+    #expect(AppSocketServer.parse(data: Data(json.utf8)) == nil)
+  }
+
+  @Test func rejectsQueryWhoseResourceIsNotAString() {
+    let json = #"{"query":7}"#
+    #expect(AppSocketServer.parse(data: Data(json.utf8)) == nil)
   }
 
   @Test func rejectsCommandWithMalformedJSON() {
@@ -33,7 +63,7 @@ struct AppSocketServerTests {
     #expect(AppSocketServer.parse(data: Data(json.utf8)) == nil)
   }
 
-  @Test func rejectsJSONWithoutADeeplink() {
+  @Test func rejectsJSONWithNeitherQueryNorDeeplink() {
     let json = #"{"foo":"bar"}"#
     #expect(AppSocketServer.parse(data: Data(json.utf8)) == nil)
   }
@@ -102,6 +132,88 @@ struct AppSocketServerTests {
 
     #expect(response.contains(#""ok":false"#))
     #expect(response.contains("Not ready."))
+    server.shutdown()
+  }
+
+  @Test func acceptLoopDispatchesQueryAndWritesRows() async throws {
+    let path = "/tmp/mortise-tests/\(UUID().uuidString)"
+    let server = AppSocketServer(socketPath: path, prunesStaleSockets: false)
+    #expect(server.socketPath == path)
+
+    let receivedResource = LockIsolated<String?>(nil)
+    let receivedParameters = LockIsolated<[String: String]>([:])
+    server.onQuery = { resource, parameters, reply in
+      receivedResource.setValue(resource)
+      receivedParameters.setValue(parameters)
+      reply.succeed(rows: [["id": "1", "name": "first"], ["id": "2"]])
+    }
+
+    let payload = #"{"query":"tabs","worktreeID":"wt-1"}"#
+    let response = try #require(await Self.sendAndReceive(path: path, payload: payload))
+
+    let json = try #require(try JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any])
+    #expect(json["ok"] as? Bool == true)
+    #expect(json["data"] as? [[String: String]] == [["id": "1", "name": "first"], ["id": "2"]])
+    #expect(receivedResource.value == "tabs")
+    #expect(receivedParameters.value == ["worktreeID": "wt-1"])
+    server.shutdown()
+  }
+
+  @Test func queryWithoutHandlerIsToldTheAppAnswersNoQueries() async throws {
+    let path = "/tmp/mortise-tests/\(UUID().uuidString)"
+    let server = AppSocketServer(socketPath: path, prunesStaleSockets: false)
+    #expect(server.socketPath == path)
+    server.onDeeplink = { _, reply in reply.succeed() }
+
+    let response = try #require(await Self.sendAndReceive(path: path, payload: #"{"query":"tabs"}"#))
+
+    let json = try #require(try JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any])
+    #expect(json["ok"] as? Bool == false)
+    #expect(json["error"] as? String == "This app answers no queries.")
+    server.shutdown()
+  }
+
+  @Test func commandReplyCarriesTheCreatedID() async throws {
+    let path = "/tmp/mortise-tests/\(UUID().uuidString)"
+    let server = AppSocketServer(socketPath: path, prunesStaleSockets: false)
+    #expect(server.socketPath == path)
+    server.onDeeplink = { _, reply in reply.succeed(createdID: "tab-7") }
+
+    let payload = #"{"deeplink":"example://tabs/new"}"#
+    let response = try #require(await Self.sendAndReceive(path: path, payload: payload))
+
+    let json = try #require(try JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any])
+    #expect(json["ok"] as? Bool == true)
+    #expect(json["id"] as? String == "tab-7")
+    #expect(json.count == 2)
+    server.shutdown()
+  }
+
+  @Test func plainSuccessReplyHasNoIDOrData() async throws {
+    let path = "/tmp/mortise-tests/\(UUID().uuidString)"
+    let server = AppSocketServer(socketPath: path, prunesStaleSockets: false)
+    #expect(server.socketPath == path)
+    server.onDeeplink = { _, reply in reply.succeed() }
+
+    let payload = #"{"deeplink":"example://tabs/new"}"#
+    let response = try #require(await Self.sendAndReceive(path: path, payload: payload))
+
+    #expect(response == #"{"ok":true}"#)
+    server.shutdown()
+  }
+
+  @Test func malformedJSONRequestGetsMalformedResponse() async throws {
+    let path = "/tmp/mortise-tests/\(UUID().uuidString)"
+    let server = AppSocketServer(socketPath: path, prunesStaleSockets: false)
+    #expect(server.socketPath == path)
+    server.onDeeplink = { _, reply in reply.succeed() }
+    server.onQuery = { _, _, reply in reply.succeed(rows: []) }
+
+    let payload = #"{"query":"tabs","deeplink":"example://tabs/new"}"#
+    let response = try #require(await Self.sendAndReceive(path: path, payload: payload))
+
+    #expect(response.contains(#""ok":false"#))
+    #expect(response.contains("Malformed request."))
     server.shutdown()
   }
 
@@ -260,9 +372,11 @@ struct AppSocketServerTests {
   @Test func shutdownDropsTheHandlersSoALateConnectionIsNotReady() {
     let server = AppSocketServer(socketPath: "/tmp/mortise-tests/\(UUID().uuidString)", prunesStaleSockets: false)
     server.onDeeplink = { _, _ in }
+    server.onQuery = { _, _, _ in }
 
     server.shutdown()
 
     #expect(server.onDeeplink == nil)
+    #expect(server.onQuery == nil)
   }
 }

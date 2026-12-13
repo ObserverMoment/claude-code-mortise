@@ -39,8 +39,13 @@ The app's executable is also its command-line tool. A symbolic link at `Contents
 at it, and run through that link it starts in tool mode (`MortiseApp.isRunningAsTool`). Each tab puts that folder
 first on `PATH`.
 
-The tool talks to the running app over a Unix socket. It sends `{"deeplink": "<url>"}` and the app answers
-`{"ok": true}` or `{"ok": false, "error": "…"}`. If the app is not running, the tool opens it and waits.
+The tool talks to the running app over a Unix socket. If the app is not running, the tool opens it and waits.
+
+- A command is `{"deeplink": "<url>"}`. The app answers `{"ok": true}`, with `"id": "<string>"` when the command
+  created something.
+- A query is `{"query": "<resource>"}`, and every other string key is a parameter. The app answers
+  `{"ok": true, "data": [{"<key>": "<value>"}]}`.
+- Either can fail with `{"ok": false, "error": "…"}`.
 
 ### Claude Code gets a plugin per app
 
@@ -146,7 +151,15 @@ server.onDeeplink = { url, reply in
 
   reply.succeed()
 }
+server.onQuery = { resource, parameters, reply in
+  guard resource == "notes" else { return reply.fail("Unknown query: \(resource)") }
+
+  reply.succeed(rows: notes(in: parameters["folder"]))
+}
 ```
+
+Reply with `succeed(createdID:)` when a command creates something the tool should name. Without `onQuery`, the
+app answers every query with a failure.
 
 Keep the server alive for the app's life and call `shutdown()` on quit.
 
@@ -202,7 +215,11 @@ Sessions from before the change keep running in the background until the Mac res
 - Add `DryRunOption` where seeing a change first helps.
 - Add `ConfirmOption` to any command that deletes or spends, and call `require(for:)` first.
 - Throw `ToolFailure` for an error the person should read; it prints without the usage text.
-- Send changes to the app with `AppSocket(app: .host).send(deeplink:)`.
+- Send changes to the app with `AppSocket(app: .host).send(deeplink:)`. It returns the id of what the command
+  created, if the app named one.
+- Read from the app with `AppSocket(app: .host).query(_:parameters:)`, which returns rows of strings. Pass
+  `launchesApp: false` to fail instead of opening an app that is not running.
+- Both wait 10 seconds for the reply; pass `replyTimeout:` for a command that takes longer.
 - Write clear help text: the skill is built from it.
 - Never print a secret, a sign-in, a token or an account number.
 
