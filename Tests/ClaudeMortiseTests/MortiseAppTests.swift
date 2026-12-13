@@ -30,7 +30,7 @@ struct MortiseAppTests {
     #expect(!ZmxSessionID.isOwned(ZmxSessionID.prefix + "dev-" + surface))
   }
 
-  @Test func tabsFindTheToolFirstAndLoadOnlyThisAppsPlugin() throws {
+  @Test func tabsFindTheToolFirstAndLoadOnlyThisAppsPlugin() {
     let app = MortiseApp(
       name: "Notes", toolName: "notes",
       bundleURL: URL(filePath: "/Applications/Notes.app", directoryHint: .isDirectory))
@@ -39,9 +39,7 @@ struct MortiseAppTests {
       socketPath: "/tmp/notes-501/pid-1",
       inheriting: ["PATH": "/usr/bin", "CLAUDE_CODE_PLUGIN_DIRS": "/mine", "ZMX_DIR": "/tmp/zmx-test"])
 
-    let toolDirectory = try #require(app.toolDirectory?.path(percentEncoded: false))
-    #expect(toolDirectory.hasPrefix("/Applications/Notes.app/Contents/Resources/bin"))
-    #expect(environment["PATH"] == "\(toolDirectory):/usr/bin")
+    #expect(environment["PATH"] == "/Applications/Notes.app/Contents/Resources/bin:/usr/bin")
     #expect(environment["CLAUDE_CODE_PLUGIN_DIRS"] == app.pluginDirectory.path(percentEncoded: false))
     #expect(environment["NOTES_SOCKET_PATH"] == "/tmp/notes-501/pid-1")
     #expect(environment["ZMX_DIR"] == "/tmp/zmx-test")

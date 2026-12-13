@@ -22,7 +22,9 @@ nonisolated extension MortiseApp {
   }
 
   private static func prepending(_ directory: URL, to searchPath: String?) -> String {
-    let path = directory.path(percentEncoded: false)
+    var path = directory.path(percentEncoded: false)
+    if path.hasSuffix("/") { path.removeLast() }
+
     guard let searchPath, !searchPath.isEmpty else { return path }
 
     return "\(path):\(searchPath)"
