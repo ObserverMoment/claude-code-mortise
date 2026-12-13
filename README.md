@@ -1,1 +1,217 @@
-# claude-code-mortise
+# Claude Code Mortise
+
+A Swift package that lets a macOS app embed a terminal running Claude Code, and lets Claude Code drive the app
+through the app's own command-line tool. It knows nothing about any app: each app passes in its name, its own
+executable and its command, and every other name is derived from those.
+
+It joins three things:
+
+- **Ghostty** draws the terminal. The package ships GhosttyKit 1.4.0, prebuilt with the patches in
+  `patches/ghostty`, so no app needs Zig.
+- **zmx** keeps each terminal session alive when the app quits, and reports what the session prints. It ships
+  prebuilt inside the package.
+- **Claude Code** runs in the terminal. A plugin the package writes gives it the app's command, a skill that
+  teaches the command, and hooks that report what Claude is doing.
+
+It supports Claude Code only. Split panes, tab bars, windows and the terminal view itself stay in each app.
+
+## How it works
+
+### Names come from the app
+
+`MortiseApp.host` reads the running app's name (`CFBundleName`) and executable. Everything else follows.
+
+| Derived name | For an app named "Tally" with executable "Tally" |
+| --- | --- |
+| Command name | `tally` |
+| zmx session prefix | `tally-` |
+| Socket folder | `/tmp/tally-<uid>` |
+| Socket variable in each tab | `TALLY_SOCKET_PATH` |
+| Plugin folder | `~/Library/Application Support/tally/claude-plugin` |
+
+A Dev build needs a different name, such as "Tally Dev", so its sessions, sockets and plugin stay apart. An app
+owns only sessions named with its prefix plus exactly 32 hex characters, so apps never touch each other's
+sessions.
+
+### The command is the app itself
+
+The app's executable is also its command-line tool. A symbolic link at `Contents/Resources/bin/<command>` points
+at it, and run through that link it starts in tool mode (`MortiseApp.isRunningAsTool`). Each tab puts that folder
+first on `PATH`.
+
+The tool talks to the running app over a Unix socket. It sends `{"deeplink": "<url>"}` and the app answers
+`{"ok": true}` or `{"ok": false, "error": "…"}`. If the app is not running, the tool opens it and waits.
+
+### Claude Code gets a plugin per app
+
+At launch the app writes a Claude Code plugin to its plugin folder. It holds:
+
+- a skill built from the command's `--help`, so Claude and `--help` never disagree;
+- the hooks that report Claude's state.
+
+Each tab sets `CLAUDE_CODE_PLUGIN_DIRS` to this app's plugin only (Claude Code 2.1.280 or later). An inherited
+list is replaced, so an app started from another app's tab never runs both apps' hooks.
+
+### Signals flow one way
+
+1. A Claude Code hook prints a short escape code (OSC 3008: invisible control text a terminal reads), such as
+   "busy" or "needs input", to its own terminal.
+2. zmx passes the output to Ghostty, which draws it, and to any reader following the session.
+3. `ZmxSessionWatcherRegistry` follows every tab's session and hands each code to the app, for shown and hidden
+   tabs alike.
+4. `TerminalSignal` turns a code into a title, a notification, a progress report or an agent signal.
+   `AgentPresenceOSC` reads an agent signal, and `MailAssembler` joins Claude's longer messages.
+
+When no reader follows a session, zmx holds its agent signals and replays them to the next reader. If zmx cannot
+run (macOS caps a socket path at 104 bytes), tabs fall back to a plain shell with no signals.
+
+## The modules
+
+| Module | What it holds |
+| --- | --- |
+| `ClaudeMortise` | Names, tab environment, the plugin and hooks, signal parsing, the zmx client and watchers, the app's socket server, the bundled zmx and Ghostty resources |
+| `ClaudeMortiseTool` | The command kit: `--json`, `--dry-run`, `--confirm`, `ToolFailure`, `AppSocket`, the skill builder |
+| `GhosttyKit` | The prebuilt, patched Ghostty framework, downloaded from this repository's releases |
+
+## Adopting it in an app
+
+The example in `Examples/Tally` does every step below in a few small files.
+
+### 1. Add the package
+
+With Tuist, add it to `Tuist/Package.swift`:
+
+```swift
+.package(url: "https://github.com/ObserverMoment/claude-code-mortise", branch: "main"),
+```
+
+Then depend on `.external(name: "ClaudeMortise")`, `.external(name: "ClaudeMortiseTool")` and
+`.external(name: "GhosttyKit")`. The `GhosttyKit` product also links the system libraries Ghostty needs.
+
+### 2. Drop the app's own Ghostty and zmx builds
+
+Delete the app's own Ghostty build, its Ghostty submodule and patches, its vendored zmx and the build steps that
+embedded them. Before calling `ghostty_init`, call `MortiseResources.exportGhosttyResourcesDirectory()`.
+
+### 3. Put the tool on PATH
+
+Add a build step after resources are copied:
+
+```bash
+tool_name="$(echo "${EXECUTABLE_NAME}" | tr '[:upper:]' '[:lower:]')"
+bin="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/bin"
+rm -rf "${bin}"
+mkdir -p "${bin}"
+ln -s "../../MacOS/${EXECUTABLE_NAME}" "${bin}/${tool_name}"
+```
+
+Set `ENABLE_USER_SCRIPT_SANDBOXING` to `NO` for the target, or Xcode blocks the step from writing into the app.
+
+Remove any separate program with the same name from the app and from the Mac: a tab's login shell can move the
+tool's folder down `PATH`, and an old program with the same name would win.
+
+### 4. Choose app or tool mode at launch
+
+```swift
+@main
+enum AppEntryPoint {
+  static func main() {
+    guard MortiseApp.isRunningAsTool else { return MyApp.main() }
+
+    MyTool.main()
+  }
+}
+```
+
+### 5. Pass in the command and its skill
+
+Once at launch, write the plugin. The skill is built from the command's help:
+
+```swift
+try MortisePlugin(app: .host, tool: MyTool.self).write()
+```
+
+To write the skill yourself, pass it instead: `MortisePlugin(app: .host, skill: markdown)`.
+
+### 6. Listen on the socket
+
+```swift
+let server = AppSocketServer(app: .host)
+server.onDeeplink = { url, reply in
+  guard handle(url) else { return reply.fail("Unknown command: \(url)") }
+
+  reply.succeed()
+}
+```
+
+Keep the server alive for the app's life and call `shutdown()` on quit.
+
+### 7. Start each tab with the environment and a zmx session
+
+```swift
+let environment = MortiseApp.host.tabEnvironment(socketPath: server.socketPath)
+let launch = ZmxAttach.resolveLaunch(
+  executablePath: ZmxClient.live.executableURL()?.path(percentEncoded: false),
+  sessionID: ZmxSessionID.make(surfaceID: tabID),
+  command: nil
+)
+```
+
+Pass `environment` as the Ghostty surface's environment, and `launch.command` and `launch.commandWrapper` as its
+command and command wrapper (the wrapper field comes from the command-wrapper patch). Only kill or clean up
+sessions that carry this app's prefix.
+
+### 8. Read the signals
+
+```swift
+let watchers = ZmxSessionWatcherRegistry()
+watchers.onOSCSequence = { tabID, sequence in
+  guard case .context(let id, let metadata)? = TerminalSignal(sequence),
+    let signal = AgentPresenceOSC.parse(id: id, metadata: metadata)
+  else { return }
+
+  show(signal.eventRawValue, for: tabID)
+}
+```
+
+Call `restart(surfaceID:)` when a tab's terminal starts, `reconcile(surfaceIDs:)` when tabs open or close, and
+`stopAll()` on quit. Feed progress reports through a `TerminalProgressTracker` per tab.
+
+### 9. Retire the old setup in ~/.claude
+
+Once the plugin carries the hooks and the skill, the app's old copies must go, or Claude runs every hook twice.
+At each launch:
+
+- remove the app's own hooks from `~/.claude/settings.json` and any other Claude folder the app knows about,
+  matching only its own hooks (for example by an ownership comment) and leaving everything else alone;
+- remove a skill folder the app once wrote under `~/.claude/skills` only while its `SKILL.md` still starts with
+  the app's own old header, so a skill the person edited is never deleted.
+
+Sessions from before the change keep running in the background until the Mac restarts.
+
+## Writing commands
+
+- The root command is a `ParsableCommand` with subcommands. Each command is a plain struct; mark the helper types
+  it calls `nonisolated`.
+- Add `JSONOutputOption` to any command that prints, and print through it a type that conforms to `ToolOutput`.
+  Text output has its control characters replaced, so printed data can never drive the terminal.
+- Add `DryRunOption` where seeing a change first helps.
+- Add `ConfirmOption` to any command that deletes or spends, and call `require(for:)` first.
+- Throw `ToolFailure` for an error the person should read; it prints without the usage text.
+- Send changes to the app with `AppSocket(app: .host).send(deeplink:)`.
+- Write clear help text: the skill is built from it.
+- Never print a secret, a sign-in, a token or an account number.
+
+## Maintaining the package
+
+`scripts/build-binaries.sh` rebuilds everything prebuilt: it fetches Ghostty 1.4.0, applies `patches/ghostty`,
+builds `dist/GhosttyKit.xcframework.zip`, and puts zmx (vendored in `zmx/`, version 1.0.2 with local changes) and
+Ghostty's resources into `Sources/ClaudeMortise/Resources`. It needs mise (`mise install` fetches Zig 0.17).
+Publish the framework as a new release, then set `ghosttyKitRelease` and `ghosttyKitChecksum` in
+`Package.swift` to the new tag and the checksum the script prints:
+
+```bash
+gh release create ghostty-1.4.0-mortise.2 dist/GhosttyKit.xcframework.zip
+```
+
+Run the tests with `swift test`.

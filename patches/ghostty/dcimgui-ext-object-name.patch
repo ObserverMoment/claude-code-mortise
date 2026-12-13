@@ -1,0 +1,23 @@
+Rename pkg/dcimgui/ext.cpp so its object file is not named ext.o: libghostty.a
+already has an ext.o from pkg/macos/text/ext.c, and dsymutil resolves the
+duplicate member name to the wrong object, warning that it "could not find
+symbol '_ImFontConfig_ImFontConfig' in object file libghostty.a(ext.o)" on
+every Release build.
+
+diff --git a/pkg/dcimgui/build.zig b/pkg/dcimgui/build.zig
+index 5c98ff703..87bf7cb9e 100644
+--- a/pkg/dcimgui/build.zig
++++ b/pkg/dcimgui/build.zig
+@@ -183,7 +183,7 @@ pub fn build(b: *std.Build) !void {
+         });
+         lib.root_module.addCSourceFiles(.{
+             .root = b.path(""),
+-            .files = &.{"ext.cpp"},
++            .files = &.{"cimgui_ext.cpp"},
+             .flags = all_flags.items,
+         });
+ 
+diff --git a/pkg/dcimgui/ext.cpp b/pkg/dcimgui/cimgui_ext.cpp
+similarity index 100%
+rename from pkg/dcimgui/ext.cpp
+rename to pkg/dcimgui/cimgui_ext.cpp
