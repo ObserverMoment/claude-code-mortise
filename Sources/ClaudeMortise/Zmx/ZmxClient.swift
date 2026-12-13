@@ -90,7 +90,7 @@ extension ZmxClient {
     )
   }()
 
-  nonisolated static func runBoundedProcess(
+  public nonisolated static func runBoundedProcess(
     invocation: (executableURL: URL, arguments: [String]),
     environment: [String: String]?,
     timeout: Duration,
@@ -259,7 +259,7 @@ public nonisolated enum ZmxSessionID {
     prefix + surfaceID.uuidString.lowercased().replacing("-", with: "")
   }
 
-  static func isOwned(_ sessionName: String) -> Bool {
+  public static func isOwned(_ sessionName: String) -> Bool {
     guard sessionName.hasPrefix(prefix) else { return false }
 
     let id = sessionName.dropFirst(prefix.count)
@@ -313,7 +313,7 @@ public nonisolated enum ZmxSocketBudget {
 }
 
 public nonisolated enum ZmxAttach {
-  static func buildCommand(executablePath: String, sessionID: String, userCommand: String?) -> String {
+  public static func buildCommand(executablePath: String, sessionID: String, userCommand: String?) -> String {
     let quotedExe = shellQuote(executablePath)
     let attach = "\(quotedExe) attach \(sessionID)"
     guard let command = userCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !command.isEmpty else {
@@ -342,7 +342,7 @@ public nonisolated enum ZmxAttach {
     return (buildCommand(executablePath: executablePath, sessionID: sessionID, userCommand: command), [])
   }
 
-  static func shellQuote(_ value: String) -> String {
+  public static func shellQuote(_ value: String) -> String {
     let escaped = value.replacing("'", with: "'\\''")
     return "'\(escaped)'"
   }
