@@ -56,11 +56,10 @@ public nonisolated struct MortiseApp: Sendable, Equatable {
     return lstat(executableURL.path(percentEncoded: false), &info) == 0 && info.st_mode & S_IFMT == S_IFLNK
   }
 
-  // The tool runs through a symlink in Resources/bin, so Bundle.main may not be the app; resolve it from the binary.
+  // Run through a link outside the app, Bundle.main is not the app, and sandboxed it has no URL to read.
   static var hostBundle: Bundle {
-    guard Bundle.main.bundleURL.pathExtension != "app",
-      let executable = executableURL?.resolvingSymlinksInPath()
-    else { return .main }
+    let isMainBundleTheApp = Bundle.main.bundleIdentifier != nil
+    guard !isMainBundleTheApp, let executable = executableURL?.resolvingSymlinksInPath() else { return .main }
 
     let macOSFolder = executable.deletingLastPathComponent()
     let contentsFolder = macOSFolder.deletingLastPathComponent()
