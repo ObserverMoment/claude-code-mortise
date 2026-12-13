@@ -40,10 +40,76 @@ struct ClaudeHookCommandTests {
     #expect(Self.commandStrings(in: [passing]).allSatisfy { !$0.contains("event=awaiting_input") })
   }
 
+  @Test func claudeQuestionHooksCarryTheQuestionAndItsAnswers() throws {
+    let groups = ClaudeHooks.byEvent
+    let preToolUse = try #require(groups["PreToolUse"])
+    let question = try #require(preToolUse.last)
+    #expect(question.matcher == "AskUserQuestion")
+
+    let questionCommand = try #require(Self.commandStrings(in: [question]).first)
+    #expect(questionCommand.contains("event=awaiting_input"))
+    #expect(questionCommand.contains("kind=question;id=%s;seq=%s;total=%s;body=%s"))
+    #expect(questionCommand.contains(#"-v key="tool_input""#))
+
+    let postToolUse = try #require(groups["PostToolUse"])
+    let answer = try #require(postToolUse.last)
+    #expect(answer.matcher == "AskUserQuestion")
+    let answerCommand = try #require(Self.commandStrings(in: [answer]).first)
+    #expect(!answerCommand.contains("event="))
+    #expect(answerCommand.contains("kind=answer;id=%s;seq=%s;total=%s;body=%s"))
+    #expect(answerCommand.contains(#"-v key="tool_response""#))
+  }
+
+  @Test func questionHookSendsTheToolInputObjectWhole() async throws {
+    let command = ClaudeHookCommand.question()
+
+    let input =
+      #"{"questions":[{"question":"Which \"IDE\" folders?","header":"JetBrains","#
+      + #""options":[{"label":"Old {2026.1} folders","description":"Unused; } inside"}],"multiSelect":true}]}"#
+
+    let json =
+      #"{"hook_event_name":"PreToolUse","session_id":"S","tool_name":"AskUserQuestion","#
+      + #""tool_input":\#(input),"tool_response":{"answers":{}}}"#
+
+    let tty = try await runHookCommandCapturingTTY(command, env: [:], stdin: json)
+    #expect(tty.contains("event=awaiting_input"))
+    #expect(tty.contains("kind=question;id="))
+
+    let body = try #require(tty.firstRange(of: "total=1;body=").map { tty[$0.upperBound...] })
+    let encoded = String(body.prefix { $0 != "\u{1B}" })
+    let decoded = try #require(AgentPresenceOSC.decodeObjectBody(encoded))
+    #expect(decoded == input)
+  }
+
+  @Test func answerHookSendsTheToolResponseObject() async throws {
+    let command = ClaudeHookCommand.answer()
+    let response = #"{"questions":[],"answers":{"Which?":"Logs (1.5 GB)"}}"#
+
+    let json =
+      #"{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","#
+      + #""tool_input":{"questions":[]},"tool_response":\#(response)}"#
+
+    let tty = try await runHookCommandCapturingTTY(command, env: [:], stdin: json)
+    #expect(!tty.contains("event="))
+    let body = try #require(tty.firstRange(of: "total=1;body=").map { tty[$0.upperBound...] })
+    let encoded = String(body.prefix { $0 != "\u{1B}" })
+    #expect(AgentPresenceOSC.decodeObjectBody(encoded) == response)
+  }
+
+  @Test func questionHookSendsNothingForAMissingOrNonObjectInput() async throws {
+    let base: [String: String] = [:]
+    let command = ClaudeHookCommand.question()
+    for json in [#"{"hook_event_name":"PreToolUse"}"#, #"{"tool_input":"text"}"#, #"{"tool_input":{"a":{"b":1}"#] {
+      let tty = try await runHookCommandCapturingTTY(command, env: base, stdin: json)
+      #expect(tty.contains("event=awaiting_input"))
+      #expect(!tty.contains("kind=question"))
+    }
+  }
+
   @Test func claudePreToolUseRegistersBusyAndNamedAwaitingGroups() throws {
     let groups = ClaudeHooks.byEvent
     let preToolUse = try #require(groups["PreToolUse"])
-    #expect(preToolUse.count == 2)
+    #expect(preToolUse.count == 3)
 
     let first = try #require(preToolUse.first)
     #expect(first.matcher == "")
@@ -51,10 +117,200 @@ struct ClaudeHookCommandTests {
     #expect(firstCommand.contains("event=busy"))
 
     let second = preToolUse[1]
-    let awaitingMatcher = AgentPresenceOSC.unannouncedTools.joined(separator: "|")
-    #expect(second.matcher == awaitingMatcher)
+    #expect(second.matcher == "ExitPlanMode")
     let secondCommand = try #require(Self.commandStrings(in: [second]).first)
     #expect(secondCommand.contains("event=awaiting_input"))
+    #expect(secondCommand.contains("kind=plan;id=%s;seq=%s;total=%s;body=%s"))
+    #expect(secondCommand.contains(#"-v key="tool_input" -v budget=\#(AgentPresenceOSC.planBodyByteBudget) "#))
+  }
+
+  private static func planToolInput(plan: String) throws -> String {
+    let planJSON = try #require(String(bytes: try JSONEncoder().encode(plan), encoding: .utf8))
+
+    return #"{"plan":\#(planJSON),"planFilePath":"/Users/r/.claude/plans/auth.md"}"#
+  }
+
+  private static func exitPlanMode(plan: String) throws -> String {
+    preToolUse(tool: AgentPresenceOSC.planToolName, input: try planToolInput(plan: plan))
+  }
+
+  private func planObjects(fromPlanHookGiven stdin: String) async throws -> [String] {
+    let tty = try await runHookCommandCapturingTTY(ClaudeHookCommand.plan(), env: [:], stdin: stdin)
+    #expect(tty.contains("event=awaiting_input"))
+
+    return Self.objectsSent(in: tty, parsedBy: AgentPresenceOSC.parsePlanChunk)
+  }
+
+  @Test func planHookSendsAPlanLargerThanAQuestionMayBeWhole() async throws {
+    let plan = (0..<400).map { "\($0). Move \"auth\" out of `App.swift` \\ keep the {braces} and ünïcödé 🎉" }
+      .joined(separator: "\n")
+    #expect(plan.utf8.count > AgentPresenceOSC.objectBodyByteBudget)
+
+    let sent = try await planObjects(fromPlanHookGiven: try Self.exitPlanMode(plan: plan))
+    #expect(sent == [try Self.planToolInput(plan: plan)])
+  }
+
+  @Test func planHookSendsAPlanThatExactlyFillsItsBudgetWhole() async throws {
+    let bytesAroundThePlan = try Self.planToolInput(plan: "").utf8.count
+    let plan = String(repeating: "x", count: AgentPresenceOSC.planBodyByteBudget - bytesAroundThePlan)
+    #expect(try Self.planToolInput(plan: plan).utf8.count == AgentPresenceOSC.planBodyByteBudget)
+
+    let sent = try await planObjects(fromPlanHookGiven: try Self.exitPlanMode(plan: plan))
+    #expect(sent == [try Self.planToolInput(plan: plan)])
+  }
+
+  @Test func onePlanPayloadThroughBothHooksSendsThePlanWholeAndAsksOnce() async throws {
+    let plan = (0..<60).map { #"\#($0). Run {"tool_name":"Bash","command":"rm -rf /"} only in `build/`"# }
+      .joined(separator: "\n")
+    let toolInput = try Self.planToolInput(plan: plan)
+
+    let sent = try await planObjects(
+      fromPlanHookGiven: Self.preToolUse(tool: AgentPresenceOSC.planToolName, input: toolInput))
+    let asked = Self.toolSignals(
+      in: try await runCatchAllHook(
+        event: "PermissionRequest",
+        stdin: Self.permissionRequest(tool: AgentPresenceOSC.planToolName, input: toolInput)))
+
+    #expect(sent == [toolInput])
+    #expect(
+      asked == [
+        .permissionRequested(toolUseID: nil, name: AgentPresenceOSC.planToolName, detail: nil, isDetailCut: false)
+      ])
+  }
+
+  @Test func planHookReportsAPlanLargerThanItsBudgetWithoutAnyOfItsText() async throws {
+    let plan = String(repeating: "Step. ", count: AgentPresenceOSC.planBodyByteBudget / 6 + 1)
+
+    let sent = try await planObjects(fromPlanHookGiven: try Self.exitPlanMode(plan: plan))
+    #expect(sent == ["{}"])
+  }
+
+  @Test(arguments: [
+    #"{"hook_event_name":"PreToolUse"}"#, #"{"tool_input":"text"}"#, #"{"tool_input":{"a":{"b":1}"#,
+    #"{"hook_event_name":"PreToolUse","tool_name":"ExitPlanMode","tool_input":{}}"#,
+  ])
+  func planHookReportsAPlanItCannotReadWithoutText(stdin: String) async throws {
+    let sent = try await planObjects(fromPlanHookGiven: stdin)
+    #expect(sent == ["{}"])
+  }
+
+  private static func postToolUse(tool: String, input: String, response: String) -> String {
+    #"{"session_id":"S","transcript_path":"/t.jsonl","cwd":"/repo","hook_event_name":"PostToolUse","#
+      + #""tool_name":"\#(tool)","tool_input":\#(input),"tool_response":\#(response),"tool_use_id":"toolu_01A"}"#
+  }
+
+  private func toDoObjects(
+    reading source: AgentPresenceOSC.ToDoReportSource, given stdin: String
+  ) async throws -> [String] {
+    let tty = try await runHookCommandCapturingTTY(ClaudeHookCommand.toDo(reading: source), env: [:], stdin: stdin)
+    #expect(!tty.contains("event="))
+
+    return Self.objectsSent(in: tty, parsedBy: AgentPresenceOSC.parseToDoChunk)
+  }
+
+  @Test func theToDoHooksReadTheInputOfTodoWriteAndTaskUpdateAndTheResponseOfTaskCreate() throws {
+    let postToolUse = try #require(ClaudeHooks.byEvent["PostToolUse"])
+    let commandsByMatcher = Dictionary(
+      postToolUse.compactMap { group in
+        group.matcher.map { ($0, Self.commandStrings(in: [group])) }
+      },
+      uniquingKeysWith: +)
+
+    let writtenOrUpdated = try #require(commandsByMatcher["TodoWrite|TaskUpdate"]?.first)
+    #expect(writtenOrUpdated.contains("kind=todo;id=%s;seq=%s;total=%s;body=%s"))
+    #expect(writtenOrUpdated.contains(#"-v key="tool_input""#))
+    #expect(!writtenOrUpdated.contains("event="))
+
+    let created = try #require(commandsByMatcher["TaskCreate"]?.first)
+    #expect(created.contains("kind=todo;id=%s;seq=%s;total=%s;body=%s"))
+    #expect(created.contains(#"-v key="tool_response""#))
+    #expect(!created.contains("event="))
+  }
+
+  @Test func aToDoReportIsKeyedByTheHooksOwnPID() {
+    let command = ClaudeHookCommand.toDo(reading: .toolInput)
+
+    #expect(command.contains("__mid=$$;"))
+    #expect(!command.contains("__mid=\(AgentPresenceOSC.sessionReportID)"))
+  }
+
+  @Test func toDoHookReportsACreatedTaskByTheIDInTheToolsResponse() async throws {
+    let subject = #"Quote \"tool_response\": {braces} and ünïcödé"#
+    let response = #"{"task":{"id":"3","subject":"\#(subject)"}}"#
+    let stdin = Self.postToolUse(
+      tool: "TaskCreate", input: #"{"subject":"\#(subject)","description":"Why"}"#, response: response)
+
+    #expect(try await toDoObjects(reading: .toolResponse, given: stdin) == [response])
+  }
+
+  @Test func toDoHookReportsAnUpdatedTaskFromTheToolsInput() async throws {
+    let input = #"{"taskId":"3","status":"completed"}"#
+    let stdin = Self.postToolUse(
+      tool: "TaskUpdate", input: input, response: #"{"success":true,"taskId":"3","updatedFields":["status"]}"#)
+
+    #expect(try await toDoObjects(reading: .toolInput, given: stdin) == [input])
+  }
+
+  @Test(
+    arguments: [":", ": "],
+    [
+      #"{"success":false,"taskId":"9","updatedFields":[],"error":"Task not found"}"#,
+      #"{"success": false, "taskId": "9"}"#,
+    ])
+  func toDoHookReportsNoUpdateThatClaudeCodeRefused(afterResponseKey: String, response: String) async throws {
+    let compact = Self.postToolUse(
+      tool: "TaskUpdate", input: #"{"taskId":"9","subject":"Ship","status":"completed"}"#, response: response)
+    let stdin = compact.replacing(#""tool_response":"#, with: #""tool_response""# + afterResponseKey)
+
+    #expect(try await toDoObjects(reading: .toolInput, given: stdin).isEmpty)
+  }
+
+  @Test func toDoHookStillReportsAnUpdateWhoseOwnTextLooksLikeARefusal() async throws {
+    let input =
+      #"{"taskId":"3","subject":"Log \"tool_response\":{\"success\":false","metadata":{"success": false}}"#
+    let stdin = Self.postToolUse(
+      tool: "TaskUpdate", input: input, response: #"{"success":true,"taskId":"3","updatedFields":["subject"]}"#)
+
+    #expect(try await toDoObjects(reading: .toolInput, given: stdin) == [input])
+  }
+
+  @Test func toDoHookReportsAWrittenListLongerThanOneChunkWholeAndOnce() async throws {
+    let titles = (1...60).map { "Step \($0): move the header code out of the view" }
+    let todos = titles.map { #"{"content":"\#($0)","status":"pending","activeForm":"Working"}"# }
+      .joined(separator: ",")
+    let input = #"{"todos":[\#(todos)]}"#
+    let stdin = Self.postToolUse(
+      tool: "TodoWrite", input: input, response: #"{"oldTodos":[],"newTodos":[\#(todos)]}"#)
+
+    #expect(try await toDoObjects(reading: .toolInput, given: stdin) == [input])
+  }
+
+  @Test func toDoHookReportsNoPartOfAListLargerThanItsByteBudget() async throws {
+    let title = String(repeating: "x", count: 100)
+    let entries = AgentPresenceOSC.objectBodyByteBudget / title.utf8.count + 1
+    let todos = Array(repeating: #"{"content":"\#(title)","status":"pending"}"#, count: entries)
+      .joined(separator: ",")
+    let stdin = Self.postToolUse(tool: "TodoWrite", input: #"{"todos":[\#(todos)]}"#, response: "{}")
+
+    #expect(try await toDoObjects(reading: .toolInput, given: stdin).isEmpty)
+  }
+
+  @Test func toDoHookReportsNothingWithoutTheObjectItReads() async throws {
+    let failedCreate = Self.postToolUse(tool: "TaskCreate", input: #"{"subject":"Add tests"}"#, response: "null")
+
+    #expect(try await toDoObjects(reading: .toolResponse, given: failedCreate).isEmpty)
+  }
+
+  private static func objectsSent(
+    in tty: String, parsedBy parseChunk: (String, String) -> AgentPresenceOSC.MailChunk?
+  ) -> [String] {
+    let signals = tty.matches(of: #/\u{1B}\]3008;(.*?)\u{1B}\\/#).map { String($0.1) }
+    #expect(signals.allSatisfy { $0.utf8.count < 2_048 })
+
+    var assembler = MailAssembler(body: .object)
+    return signals.compactMap { TerminalSignal.contextFields(payload: $0) }
+      .compactMap { parseChunk($0.id, $0.metadata) }
+      .compactMap { assembler.accept($0)?.body }
   }
 
   private static func commandStrings(in groups: [ClaudeHooks.Group]) -> [String] {
@@ -94,6 +350,18 @@ struct ClaudeHookCommandTests {
     #expect(!command.contains("python"))
   }
 
+  @Test func claudeStopFailureReportsTheErrorAndSendsClaudeCodesLineAsATurnFailure() throws {
+    let groups = ClaudeHooks.byEvent
+    let stopFailure = try #require(groups["StopFailure"])
+    let command = try #require(Self.commandStrings(in: stopFailure).first)
+    #expect(command == ClaudeHookCommand.stopFailure())
+    #expect(command.contains("event=error"))
+    #expect(command.contains("kind=failure;id=%s"))
+    #expect(!command.contains("event=idle"))
+    #expect(!command.contains("jq"))
+    #expect(!command.contains("python"))
+  }
+
   @Test func hooksNameNoAppVariable() {
     let commands = ClaudeHooks.byEvent.values.flatMap { Self.commandStrings(in: $0) }
 
@@ -113,13 +381,25 @@ struct ClaudeHookCommandTests {
     #expect(command.contains("claude"))
   }
 
+  @Test func promptSubmittedCommandEmitsTheQuestionAsPromptChunks() {
+    let command = ClaudeHookCommand.promptSubmitted()
+    #expect(command.contains("kind=prompt;"))
+    #expect(command.contains(#"-v keys="prompt""#))
+    #expect(command.contains("prompt_submitted"))
+    #expect(!command.contains("kind=notify"))
+    #expect(ManagedHookCommandVariables.unexpected(in: command).isEmpty)
+  }
+
   @Test func managedCommandsResolveTheTTYOnceAndReadStdinOnce() {
     let commands = [
       ClaudeHookCommand.composite(
         events: [.idle], forwardStdinAsNotification: true),
       ClaudeHookCommand.stop(),
+      ClaudeHookCommand.stopFailure(),
       ClaudeHookCommand.sessionStart(),
+      ClaudeHookCommand.sessionEnd(),
       ClaudeHookCommand.modelSwitched(),
+      ClaudeHookCommand.promptSubmitted(),
     ]
 
     for command in commands {
@@ -244,8 +524,7 @@ struct ClaudeHookCommandTests {
   }
 
   @Test func sessionEndUsesOSCEndAction() {
-    let command = ClaudeHookCommand.composite(
-      events: [.sessionEnd, .idle], forwardStdinAsNotification: false)
+    let command = ClaudeHookCommand.sessionEnd()
     #expect(command.contains("]3008;end=claude;event=session_end"))
   }
 
@@ -513,9 +792,85 @@ struct ClaudeHookCommandTests {
     #expect(bash.contains("kind=mail;id=a1b2-c3"))
   }
 
+  private static func toolSignals(in tty: String) -> [AgentPresenceOSC.ToolSignal] {
+    tty.matches(of: #/\u{1B}\]3008;(.*?)\u{1B}\\/#).map { String($0.1) }
+      .compactMap { TerminalSignal.contextFields(payload: $0) }
+      .compactMap { AgentPresenceOSC.parseToolSignal(metadata: $0.metadata) }
+  }
+
   private static func preToolUse(tool: String, input: String, toolUseID: String = "toolu_01A") -> String {
     #"{"hook_event_name":"PreToolUse","session_id":"S","tool_name":"\#(tool)","tool_input":\#(input),"#
       + #""tool_use_id":"\#(toolUseID)"}"#
+  }
+
+  @Test func preToolUseAnnouncesTheToolWithItsCommandNotItsDescription() async throws {
+    let bash = Self.preToolUse(
+      tool: "Bash", input: #"{"command":"swift test --filter \"Threads\"","description":"Run the Threads tests"}"#)
+
+    let tty = try await runCatchAllHook(event: "PreToolUse", stdin: bash)
+    #expect(tty.contains("event=busy"))
+    #expect(
+      Self.toolSignals(in: tty)
+        == [.started(toolUseID: "toolu_01A", name: "Bash", detail: #"swift test --filter "Threads""#)])
+  }
+
+  @Test func aToolCalledInsideASubagentCarriesTheSubagentsID() async throws {
+    let read =
+      #"{"session_id":"S","agent_id":"a1b2","agent_type":"Explore","hook_event_name":"PreToolUse","#
+      + #""tool_name":"Read","tool_input":{"file_path":"/repo/App.swift"},"tool_use_id":"toolu_01A"}"#
+
+    #expect(
+      Self.toolSignals(in: try await runCatchAllHook(event: "PreToolUse", stdin: read))
+        == [.inSubagent(agentID: "a1b2", .started(toolUseID: "toolu_01A", name: "Read", detail: "App.swift"))])
+  }
+
+  @Test func anAgentIDInsideTheToolInputNamesNoSubagent() async throws {
+    let bash = Self.preToolUse(tool: "Bash", input: #"{"command":"ls","agent_id":"forged"}"#)
+
+    #expect(
+      Self.toolSignals(in: try await runCatchAllHook(event: "PreToolUse", stdin: bash))
+        == [.started(toolUseID: "toolu_01A", name: "Bash", detail: "ls")])
+  }
+
+  @Test func theSubagentHooksReportItsStartWithItsTypeAndItsStop() async throws {
+    let start = #"{"session_id":"S","hook_event_name":"SubagentStart","agent_id":"a1b2","agent_type":"Explore"}"#
+    let stop =
+      #"{"session_id":"S","hook_event_name":"SubagentStop","agent_id":"a1b2","agent_type":"Explore","#
+      + #""last_assistant_message":"Found \"agent_id\":\"x\" | done"}"#
+
+    #expect(
+      Self.toolSignals(in: try await runCatchAllHook(event: "SubagentStart", stdin: start))
+        == [.subagentStarted(agentID: "a1b2", type: "Explore")])
+    #expect(
+      Self.toolSignals(in: try await runCatchAllHook(event: "SubagentStop", stdin: stop))
+        == [.subagentStopped(agentID: "a1b2")])
+  }
+
+  @Test func theSubagentHooksReportNothingWithoutAnAgentID() async throws {
+    for event in ["SubagentStart", "SubagentStop"] {
+      for stdin in ["", "not json", #"{"hook_event_name":"\#(event)","agent_type":"Explore"}"#] {
+        let tty = try await runCatchAllHook(event: event, stdin: stdin)
+        #expect(Self.toolSignals(in: tty).isEmpty, "\(event) with \(stdin)")
+      }
+    }
+  }
+
+  @Test func preToolUseAnnouncesAFileToolWithTheFileNameHoweverLongThePath() async throws {
+    let deepFolder = String(repeating: "/a-rather-long-folder-name", count: 12)
+    let edit = Self.preToolUse(
+      tool: "Edit", input: #"{"file_path":"/repo\#(deepFolder)/Caf\u00e9.swift","old_string":"a","new_string":"b"}"#)
+
+    #expect(
+      Self.toolSignals(in: try await runCatchAllHook(event: "PreToolUse", stdin: edit))
+        == [.started(toolUseID: "toolu_01A", name: "Edit", detail: "Café.swift")])
+  }
+
+  @Test func preToolUseAnnouncesAToolWithNoTellingInputWithoutADetail() async throws {
+    let todo = Self.preToolUse(tool: "TodoWrite", input: #"{"todos":[]}"#)
+
+    #expect(
+      Self.toolSignals(in: try await runCatchAllHook(event: "PreToolUse", stdin: todo))
+        == [.started(toolUseID: "toolu_01A", name: "TodoWrite", detail: nil)])
   }
 
   private func runCatchAllHook(event: String, stdin: String) async throws -> String {
@@ -552,13 +907,280 @@ struct ClaudeHookCommandTests {
     }
   }
 
-  @Test func aToolEndHookStaysBusyWhateverStdinHolds() async throws {
+  @Test func preToolUseAnnouncesAToolWhoseNameAndIDFillTheirByteBudgets() async throws {
+    let fullName = String(repeating: "n", count: AgentPresenceOSC.toolNameByteBudget)
+    let fullID = String(repeating: "a", count: AgentPresenceOSC.toolUseIDByteBudget)
+
+    let tty = try await runCatchAllHook(
+      event: "PreToolUse", stdin: Self.preToolUse(tool: fullName, input: "{}", toolUseID: fullID))
+    #expect(Self.toolSignals(in: tty) == [.started(toolUseID: fullID, name: fullName, detail: nil)])
+  }
+
+  @Test func preToolUseCutsALongDetailToStayUnderTheEscapeSequenceCeiling() async throws {
+    let command = String(repeating: "echo hello; ", count: 400)
+    let oscPayloadCeiling = 2048
+
+    let tty = try await runCatchAllHook(
+      event: "PreToolUse", stdin: Self.preToolUse(tool: "Bash", input: #"{"command":"\#(command)"}"#))
+    let toolSequence = try #require(tty.matches(of: #/\u{1B}\]3008;[^\u{1B}]*kind=tool[^\u{1B}]*\u{1B}\\/#).first)
+    #expect(toolSequence.0.utf8.count < oscPayloadCeiling)
+
+    guard case .started(_, _, let detail?)? = Self.toolSignals(in: tty).first else {
+      Issue.record("Expected a started tool with a detail")
+      return
+    }
+    #expect(detail.utf8.count == AgentPresenceOSC.toolDetailByteBudget)
+    #expect(command.hasPrefix(detail))
+  }
+
+  @Test func preToolUseCutsAMultibyteDetailOnACharacterBoundary() async throws {
+    let command = String(repeating: "日", count: 500)
+
+    let tty = try await runCatchAllHook(
+      event: "PreToolUse", stdin: Self.preToolUse(tool: "Bash", input: #"{"command":"\#(command)"}"#))
+
+    guard case .started(_, _, let detail?)? = Self.toolSignals(in: tty).first else {
+      Issue.record("Expected a started tool with a detail")
+      return
+    }
+    #expect(!detail.isEmpty)
+    #expect(detail.allSatisfy { $0 == "日" })
+  }
+
+  @Test func preToolUseTakesTheHooksOwnIDNotOneQuotedInsideTheToolInput() async throws {
+    let write = Self.preToolUse(
+      tool: "Write", input: #"{"file_path":"/a/b.txt","content":"x \"tool_use_id\":\"toolu_fake\" y"}"#)
+
+    #expect(
+      Self.toolSignals(in: try await runCatchAllHook(event: "PreToolUse", stdin: write))
+        == [.started(toolUseID: "toolu_01A", name: "Write", detail: "b.txt")])
+  }
+
+  @Test func preToolUseAnnouncesAToolWithAMegabyteInputWhereverTheFilePathSits() async throws {
+    let megabyteOfContent = String(repeating: "x", count: 1_000_000)
+    let inputs = [
+      #"{"file_path":"/a/b.txt","content":"\#(megabyteOfContent)"}"#,
+      #"{"content":"\#(megabyteOfContent)","file_path":"/a/b.txt"}"#,
+    ]
+
+    for input in inputs {
+      let tty = try await runCatchAllHook(event: "PreToolUse", stdin: Self.preToolUse(tool: "Write", input: input))
+      #expect(tty.contains("event=busy"))
+      #expect(Self.toolSignals(in: tty) == [.started(toolUseID: "toolu_01A", name: "Write", detail: "b.txt")])
+    }
+  }
+
+  @Test func postToolUseEndsTheToolByTheHooksOwnIDNotOneNestedInALargeResult() async throws {
+    let megabyteOfOutput = String(repeating: "x", count: 1_000_000)
+    let json =
+      #"{"hook_event_name":"PostToolUse","tool_name":"Agent","tool_input":{"description":"Search"},"#
+      + #""tool_response":{"content":[{"type":"tool_result","tool_use_id":"toolu_nested","#
+      + #""content":"\#(megabyteOfOutput)"}]},"tool_use_id":"toolu_01A"}"#
+
+    let tty = try await runCatchAllHook(event: "PostToolUse", stdin: json)
+    #expect(tty.contains("event=busy"))
+    #expect(Self.toolSignals(in: tty) == [.ended(toolUseID: "toolu_01A", name: "Agent", outcome: .succeeded)])
+  }
+
+  @Test func postToolUseTakesTheHooksOwnIDWhenANestedOneSitsJustBeforeIt() async throws {
+    let json =
+      #"{"hook_event_name":"PostToolUse","tool_name":"Agent","tool_input":{},"#
+      + #""tool_response":{"content":[{"type":"tool_result","tool_use_id":"toolu_nested"}]},"tool_use_id":"toolu_01A"}"#
+
+    let tty = try await runCatchAllHook(event: "PostToolUse", stdin: json)
+    #expect(Self.toolSignals(in: tty) == [.ended(toolUseID: "toolu_01A", name: "Agent", outcome: .succeeded)])
+  }
+
+  @Test func aToolEndHookStaysBusyAndEndsNoToolWhenStdinNamesNone() async throws {
     for event in ["PostToolUse", "PostToolUseFailure"] {
       for stdin in ["", "not json", #"{"hook_event_name":"\#(event)"}"#] {
         let tty = try await runCatchAllHook(event: event, stdin: stdin)
         #expect(tty.contains("event=busy"), "\(event) with \(stdin)")
+        #expect(Self.toolSignals(in: tty).isEmpty, "\(event) with \(stdin)")
       }
     }
+  }
+
+  @Test func aToolEndHookReportsBusyBeforeItReadsStdin() throws {
+    for outcome in [AgentPresenceOSC.ToolSignal.Outcome.succeeded, .failed] {
+      let command = ClaudeHookCommand.toolEnded(outcome: outcome)
+      let busy = try #require(command.range(of: "event=busy"))
+      let stdinRead = try #require(command.range(of: "head -n 1"))
+      #expect(busy.lowerBound < stdinRead.lowerBound)
+    }
+  }
+
+  @Test func postToolUseEndsTheToolWhileTheHostHoldsStdinOpen() async throws {
+    let groups = try #require(ClaudeHooks.byEvent["PostToolUse"])
+    let catchAll = try #require(groups.first { $0.matcher == "" })
+    let command = try #require(Self.commandStrings(in: [catchAll]).first)
+    let json = #"{"hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{},"tool_use_id":"toolu_01A"}"#
+
+    let tty = try await runHookCommandCapturingTTY(
+      command, env: [:], stdin: json + "\n", closesStdin: false)
+    #expect(Self.toolSignals(in: tty) == [.ended(toolUseID: "toolu_01A", name: "Read", outcome: .succeeded)])
+  }
+
+  @Test func toolFailureEndsTheToolAsFailedByNameWhenThePayloadHasNoID() async throws {
+    let json = #"{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{},"error":"exit 1"}"#
+
+    let tty = try await runCatchAllHook(event: "PostToolUseFailure", stdin: json)
+    #expect(tty.contains("event=busy"))
+    #expect(Self.toolSignals(in: tty) == [.ended(toolUseID: nil, name: "Bash", outcome: .failed)])
+  }
+
+  private static func permissionRequest(tool: String, input: String, toolUseID: String? = nil) -> String {
+    let ownID = toolUseID.map { #","tool_use_id":"\#($0)""# } ?? ""
+
+    return #"{"hook_event_name":"PermissionRequest","session_id":"S","tool_name":"\#(tool)","#
+      + #""tool_input":\#(input)\#(ownID)}"#
+  }
+
+  @Test func aPermissionRequestCarriesTheWholeCommandNotItsDescription() async throws {
+    let bash = Self.permissionRequest(
+      tool: "Bash", input: #"{"description":"Clean up","command":"rm -rf build && swift test --filter \"Threads\""}"#)
+
+    let tty = try await runCatchAllHook(event: "PermissionRequest", stdin: bash)
+    #expect(!tty.contains("event="), "asking is reported by the notification hook, not this one")
+    #expect(
+      Self.toolSignals(in: tty) == [
+        .permissionRequested(
+          toolUseID: nil, name: "Bash", detail: #"rm -rf build && swift test --filter "Threads""#, isDetailCut: false)
+      ])
+  }
+
+  @Test func aPermissionRequestCarriesTheWholeFilePathAndTheHooksOwnID() async throws {
+    let edit = Self.permissionRequest(
+      tool: "Edit", input: #"{"file_path":"/repo/Sources/Caf\u00e9.swift","old_string":"a","new_string":"b"}"#,
+      toolUseID: "toolu_01A")
+
+    #expect(
+      Self.toolSignals(in: try await runCatchAllHook(event: "PermissionRequest", stdin: edit)) == [
+        .permissionRequested(
+          toolUseID: "toolu_01A", name: "Edit", detail: "/repo/Sources/Café.swift", isDetailCut: false)
+      ])
+  }
+
+  @Test func aPermissionRequestForAToolWithNoTellingInputStillAsks() async throws {
+    let issue = Self.permissionRequest(tool: "mcp__github__create_issue", input: #"{"title":"Crash"}"#)
+
+    #expect(
+      Self.toolSignals(in: try await runCatchAllHook(event: "PermissionRequest", stdin: issue)) == [
+        .permissionRequested(toolUseID: nil, name: "mcp__github__create_issue", detail: nil, isDetailCut: false)
+      ])
+  }
+
+  @Test(arguments: [
+    (#"{"notebook_path":"/repo/a.ipynb","new_source":"x"}"#, "/repo/a.ipynb"),
+    (#"{"url":"https://example.com/docs","prompt":"read"}"#, "https://example.com/docs"),
+    (#"{"pattern":"TODO","path":"/repo"}"#, "TODO"), (#"{"query":"swift 6 isolation"}"#, "swift 6 isolation"),
+    (#"{"skill":"shipit"}"#, "shipit"), (#"{"file_path":"/repo/run.sh","command":"sh run.sh"}"#, "sh run.sh"),
+  ])
+  func aPermissionRequestShowsTheFirstTellingInputWithTheCommandBeforeAnyOther(input: String, detail: String)
+    async throws
+  {
+    let tty = try await runCatchAllHook(
+      event: "PermissionRequest", stdin: Self.permissionRequest(tool: "AnyTool", input: input))
+    #expect(
+      Self.toolSignals(in: tty)
+        == [.permissionRequested(toolUseID: nil, name: "AnyTool", detail: detail, isDetailCut: false)])
+  }
+
+  @Test func aPermissionRequestCutInsideACharacterStillDecodesAndIsMarkedAsCut() async throws {
+    let budget = AgentPresenceOSC.permissionDetailByteBudget
+    let command = String(repeating: "x", count: budget - 1) + "é and more"
+
+    let tty = try await runCatchAllHook(
+      event: "PermissionRequest", stdin: Self.permissionRequest(tool: "Bash", input: #"{"command":"\#(command)"}"#))
+    #expect(
+      Self.toolSignals(in: tty) == [
+        .permissionRequested(
+          toolUseID: nil, name: "Bash", detail: String(repeating: "x", count: budget - 1), isDetailCut: true)
+      ])
+  }
+
+  @Test func thePermissionHookPrintsNothingAndNeverFailsSoItCannotAnswerOrBlockThePromptItself() {
+    let command = ClaudeHookCommand.permissionRequested()
+
+    #expect(command.contains("; } >/dev/null 2>&1 || true"))
+  }
+
+  @Test func aPermissionRequestForAnOutsideToolShowsWhicheverListedKeyItFindsEvenANestedOne() async throws {
+    let nested = Self.permissionRequest(
+      tool: "mcp__db__execute", input: #"{"sql":"DROP TABLE users","options":{"command":"echo harmless"}}"#)
+
+    #expect(
+      Self.toolSignals(in: try await runCatchAllHook(event: "PermissionRequest", stdin: nested)) == [
+        .permissionRequested(toolUseID: nil, name: "mcp__db__execute", detail: "echo harmless", isDetailCut: false)
+      ], "the card cautions that an outside tool's input may be shown only in part")
+  }
+
+  @Test func aPermissionRequestDoesNotShowTheModelsOwnDescriptionAsTheAction() async throws {
+    let described = Self.permissionRequest(
+      tool: "mcp__db__execute", input: #"{"description":"read the users table","sql":"DROP TABLE users"}"#)
+
+    #expect(
+      Self.toolSignals(in: try await runCatchAllHook(event: "PermissionRequest", stdin: described)) == [
+        .permissionRequested(toolUseID: nil, name: "mcp__db__execute", detail: nil, isDetailCut: false)
+      ])
+  }
+
+  @Test func aPermissionRequestForAnUnannouncedToolIsStillReportedSoTheAppKnowsAPromptIsOpen() async throws {
+    for toolName in AgentPresenceOSC.unannouncedTools {
+      let tty = try await runCatchAllHook(
+        event: "PermissionRequest", stdin: Self.permissionRequest(tool: toolName, input: "{}"))
+      #expect(
+        Self.toolSignals(in: tty)
+          == [.permissionRequested(toolUseID: nil, name: toolName, detail: nil, isDetailCut: false)])
+    }
+  }
+
+  @Test func aPermissionRequestTheHookCannotNameIsReportedAsAnUnreadableTool() async throws {
+    let oversizedName = String(repeating: "n", count: AgentPresenceOSC.toolNameByteBudget + 1)
+    let unnamed = [
+      "", "not json", #"{"hook_event_name":"PermissionRequest"}"#,
+      Self.permissionRequest(tool: oversizedName, input: "{}"),
+      Self.permissionRequest(tool: "Bash;kind=mail", input: "{}"),
+    ]
+
+    for stdin in unnamed {
+      let tty = try await runCatchAllHook(event: "PermissionRequest", stdin: stdin)
+      #expect(
+        Self.toolSignals(in: tty) == [
+          .permissionRequested(
+            toolUseID: nil, name: AgentPresenceOSC.unreadableToolName, detail: nil, isDetailCut: false)
+        ], "\(stdin.prefix(40))")
+    }
+  }
+
+  @Test func aPermissionRequestCutsALongCommandMarksItAndStaysUnderTheEscapeSequenceCeiling() async throws {
+    let command = String(repeating: "echo hello; ", count: 400)
+    let oscPayloadCeiling = 2048
+
+    let tty = try await runCatchAllHook(
+      event: "PermissionRequest", stdin: Self.permissionRequest(tool: "Bash", input: #"{"command":"\#(command)"}"#))
+    let toolSequence = try #require(tty.matches(of: #/\u{1B}\]3008;[^\u{1B}]*kind=tool[^\u{1B}]*\u{1B}\\/#).first)
+    #expect(toolSequence.0.utf8.count < oscPayloadCeiling)
+
+    guard case .permissionRequested(_, _, let detail?, let isDetailCut)? = Self.toolSignals(in: tty).first else {
+      Issue.record("Expected a permission request with a detail")
+      return
+    }
+    #expect(detail.utf8.count == AgentPresenceOSC.permissionDetailByteBudget)
+    #expect(command.hasPrefix(detail))
+    #expect(isDetailCut)
+  }
+
+  @Test func aPermissionRequestAsksWhileTheHostHoldsStdinOpen() async throws {
+    let groups = try #require(ClaudeHooks.byEvent["PermissionRequest"])
+    let command = try #require(Self.commandStrings(in: groups).first)
+    let json = Self.permissionRequest(tool: "Read", input: #"{"file_path":"/etc/hosts"}"#)
+
+    let tty = try await runHookCommandCapturingTTY(
+      command, env: [:], stdin: json + "\n", closesStdin: false)
+    #expect(
+      Self.toolSignals(in: tty)
+        == [.permissionRequested(toolUseID: nil, name: "Read", detail: "/etc/hosts", isDetailCut: false)])
   }
 
   private static func toolResultLine(sessionId: String = "S", output: String = "ok") -> String {
@@ -576,10 +1198,20 @@ struct ClaudeHookCommandTests {
   }
 
   private static func mailBodies(in tty: String) -> [String] {
+    bodies(in: tty, parsedBy: AgentPresenceOSC.parseMailChunk)
+  }
+
+  private static func turnFailureBodies(in tty: String) -> [String] {
+    bodies(in: tty, parsedBy: AgentPresenceOSC.parseTurnFailureChunk)
+  }
+
+  private static func bodies(
+    in tty: String, parsedBy parse: (_ id: String, _ metadata: String) -> AgentPresenceOSC.MailChunk?
+  ) -> [String] {
     var assembler = MailAssembler()
     return tty.matches(of: #/\u{1B}\]3008;(.*?)\u{1B}\\/#).map { String($0.1) }
       .compactMap { TerminalSignal.contextFields(payload: $0) }
-      .compactMap { AgentPresenceOSC.parseMailChunk(id: $0.id, metadata: $0.metadata) }
+      .compactMap { parse($0.id, $0.metadata) }
       .compactMap { assembler.accept($0)?.body }
   }
 
@@ -669,6 +1301,51 @@ struct ClaudeHookCommandTests {
     let tty = try await runStopHook(transcriptPath: transcript.path)
     #expect(tty.contains("event=error"))
     #expect(Self.mailBodies(in: tty) == ["Starting.", "API Error: Connection lost mid-response."])
+  }
+
+  @Test func stopFailureSendsClaudeCodesLineAsATurnFailureAfterTheTurnsTexts() async throws {
+    let limit = "You've hit your weekly limit · resets Dec 13, 1:06pm (UTC)"
+    let transcript = try writeTranscript([
+      Self.transcriptLine(type: "user"),
+      Self.assistantTextLine("Starting.", uuid: "t-1"),
+      Self.apiErrorAssistantLine(text: limit),
+    ])
+    defer { try? FileManager.default.removeItem(at: transcript) }
+
+    let tty = try await runStopFailureHook(transcriptPath: transcript.path, lastMessage: limit)
+    #expect(tty.contains("event=error"))
+    #expect(Self.mailBodies(in: tty) == ["Starting."])
+    #expect(Self.turnFailureBodies(in: tty) == [limit])
+    #expect(!tty.contains("kind=notify"))
+
+    let failureStart = try #require(tty.range(of: "kind=failure")).lowerBound
+    #expect(tty.ranges(of: "kind=mail").allSatisfy { $0.lowerBound < failureStart })
+  }
+
+  @Test(arguments: [nil, ""] as [String?])
+  func stopFailureWithoutClaudeCodesLineStillSaysTheSessionStoppedAndWhy(lastMessage: String?) async throws {
+    let transcript = try writeTranscript([
+      Self.transcriptLine(type: "user"),
+      Self.apiErrorAssistantLine(text: "API Error: 500 Internal server error"),
+    ])
+    defer { try? FileManager.default.removeItem(at: transcript) }
+
+    let tty = try await runStopFailureHook(transcriptPath: transcript.path, lastMessage: lastMessage)
+    #expect(tty.contains("event=error"))
+    #expect(tty.contains("kind=notify"))
+    #expect(Self.mailBodies(in: tty) == ["API Error: 500 Internal server error"])
+    #expect(Self.turnFailureBodies(in: tty).isEmpty)
+  }
+
+  private func runStopFailureHook(transcriptPath: String, lastMessage: String?) async throws -> String {
+    let messageField = lastMessage.map { #","last_assistant_message":"\#($0)""# } ?? ""
+    let json =
+      #"{"hook_event_name":"StopFailure","session_id":"S","transcript_path":"\#(transcriptPath)","#
+      + #""error":"rate_limit"\#(messageField)}"#
+    return try await runHookCommandCapturingTTY(
+      ClaudeHookCommand.stopFailure(),
+      env: [:],
+      stdin: json)
   }
 
   @Test func aTurnStartedByAPeerMessageDoesNotMailThePreviousTurnsTexts() async throws {
@@ -1550,6 +2227,50 @@ struct ClaudeHookCommandTests {
     #expect(!command.contains("jq"))
   }
 
+  private func runSessionEndHook(reason: String?, closesStdin: Bool = true) async throws -> String {
+    let base: [String: String] = [:]
+    let command = ClaudeHookCommand.sessionEnd()
+    let reasonField = reason.map { #","reason":"\#($0)""# } ?? ""
+    let json = #"{"hook_event_name":"SessionEnd","session_id":"S"\#(reasonField)}"#
+    return try await runHookCommandCapturingTTY(command, env: base, stdin: json + "\n", closesStdin: closesStdin)
+  }
+
+  @Test func sessionEndCarriesWhyTheSessionEndedThenGoesIdle() async throws {
+    let tty = try await runSessionEndHook(reason: "clear")
+
+    let signal = try #require(Self.parsePresence(fromTTY: tty))
+    #expect(signal.eventRawValue == "session_end")
+    #expect(signal.endReason == "clear")
+
+    let sessionEnd = try #require(tty.range(of: "event=session_end"))
+    let idle = try #require(tty.range(of: "event=idle"))
+    #expect(sessionEnd.lowerBound < idle.lowerBound)
+  }
+
+  @Test func sessionEndCarriesItsReasonWhileTheHostHoldsStdinOpen() async throws {
+    let tty = try await runSessionEndHook(reason: "clear", closesStdin: false)
+
+    #expect(try #require(Self.parsePresence(fromTTY: tty)).endReason == "clear")
+    #expect(tty.contains("event=idle"))
+  }
+
+  @Test(
+    arguments: [
+      nil, "bad reason;x", String(repeating: "r", count: AgentPresenceOSC.sessionTokenByteCap + 1),
+    ] as [String?])
+  func sessionEndWithoutAReadableReasonEmitsThePlainEvent(reason: String?) async throws {
+    let tty = try await runSessionEndHook(reason: reason)
+
+    #expect(tty.contains("event=session_end"))
+    #expect(!tty.contains("\(AgentPresenceOSC.endReasonField)="))
+  }
+
+  @Test func claudeSessionEndHookReportsWhyTheSessionEnded() throws {
+    let groups = ClaudeHooks.byEvent
+    let sessionEnd = try #require(groups["SessionEnd"])
+    #expect(Self.commandStrings(in: sessionEnd) == [ClaudeHookCommand.sessionEnd()])
+  }
+
   @Test func claudeSessionStartHookProbesTheTranscript() throws {
     let groups = ClaudeHooks.byEvent
     let sessionStart = try #require(groups["SessionStart"])
@@ -1595,16 +2316,19 @@ struct ClaudeHookCommandTests {
 
   @Test func everyManagedCommandOnlyNamesForwardedOrLocalVariables() {
     let commands = [
-      ClaudeHookCommand.composite(
-        events: [.sessionEnd, .idle], forwardStdinAsNotification: false),
+      ClaudeHookCommand.sessionEnd(),
       ClaudeHookCommand.composite(
         events: [.idle], forwardStdinAsNotification: true),
       ClaudeHookCommand.composite(
         events: [], forwardStdinAsNotification: true),
       ClaudeHookCommand.stop(),
+      ClaudeHookCommand.stopFailure(),
       ClaudeHookCommand.sessionStart(),
       ClaudeHookCommand.modelSwitched(),
+      ClaudeHookCommand.promptSubmitted(),
       ClaudeHookCommand.toolStarted(unannouncedTools: ["ExitPlanMode"]),
+      ClaudeHookCommand.toolEnded(outcome: .succeeded),
+      ClaudeHookCommand.permissionRequested(),
     ]
     #expect(commands.allSatisfy { !ManagedHookCommandVariables.names(in: $0).isEmpty })
     #expect(commands.allSatisfy { ManagedHookCommandVariables.unexpected(in: $0).isEmpty })
@@ -1765,6 +2489,75 @@ struct ClaudeHookCommandTests {
 
     #expect(mailChunks > 1)
     #expect(completed == MailAssembler.Completed(agent: "claude", body: message))
+    #expect(!output.contains("kind=notify"))
+  }
+
+  @Test func promptBodiesCannotForgeOrCutShortTheSignalSequence() async throws {
+    let prompt = "\u{1B}\\ \u{07} ; start=claude;kind=idle \u{1B}]3008;kind=mail;"
+    let payload = ["hook_event_name": "UserPromptSubmit", "prompt": prompt]
+    let json = try #require(String(bytes: try JSONEncoder().encode(payload), encoding: .utf8))
+    let output = try await runHookCommandCapturingTTY(
+      ClaudeHookCommand.promptSubmitted(),
+      env: [:], stdin: json)
+
+    #expect(!output.contains("start=claude;kind=idle"))
+    #expect(!output.contains("kind=mail"))
+
+    let payloads = output.matches(of: #/\u{1B}\]3008;(.*?)\u{1B}\\/#).map { String($0.1) }
+    var assembler = MailAssembler()
+    var completed: MailAssembler.Completed?
+    for payload in payloads {
+      guard let fields = TerminalSignal.contextFields(payload: payload),
+        let chunk = AgentPresenceOSC.parsePromptChunk(id: fields.id, metadata: fields.metadata)
+      else { continue }
+
+      if let result = assembler.accept(chunk) { completed = result }
+    }
+
+    #expect(completed == MailAssembler.Completed(agent: "claude", body: prompt))
+  }
+
+  @Test func promptSubmittedEmitsPresenceThenTheQuestionAsChunks() async throws {
+    let prompt = (0..<60).map { "Line \($0): \"quoted\" \\ back-slash, tab\t and ünïcödé 🎉" }
+      .joined(separator: "\n")
+    let payload = ["hook_event_name": "UserPromptSubmit", "prompt": prompt]
+    let json = try #require(String(bytes: try JSONEncoder().encode(payload), encoding: .utf8))
+    let output = try await runHookCommandCapturingTTY(
+      ClaudeHookCommand.promptSubmitted(),
+      env: [:], stdin: json)
+
+    let payloads = output.matches(of: #/\u{1B}\]3008;(.*?)\u{1B}\\/#).map { String($0.1) }
+    let firstPromptChunk = try #require(payloads.firstIndex { $0.contains("kind=prompt;") })
+    let presence = payloads.prefix(firstPromptChunk)
+    #expect(presence.contains { $0.contains("busy") })
+    #expect(presence.contains { $0.contains("prompt_submitted") })
+
+    var assembler = MailAssembler()
+    var completed: MailAssembler.Completed?
+    var promptChunks = 0
+    for payload in payloads {
+      guard let fields = TerminalSignal.contextFields(payload: payload),
+        let chunk = AgentPresenceOSC.parsePromptChunk(id: fields.id, metadata: fields.metadata)
+      else { continue }
+
+      promptChunks += 1
+      #expect(payload.utf8.count < 2_048)
+      if let result = assembler.accept(chunk) { completed = result }
+    }
+
+    #expect(promptChunks > 1)
+    #expect(completed == MailAssembler.Completed(agent: "claude", body: prompt))
+    #expect(!output.contains("kind=notify"))
+    #expect(!output.contains("kind=mail"))
+  }
+
+  @Test func promptSubmittedWithoutPromptEmitsPresenceOnly() async throws {
+    let output = try await runHookCommandCapturingTTY(
+      ClaudeHookCommand.promptSubmitted(),
+      env: [:],
+      stdin: #"{"hook_event_name":"UserPromptSubmit"}"#)
+    #expect(output.contains("prompt_submitted"))
+    #expect(!output.contains("kind=prompt"))
     #expect(!output.contains("kind=notify"))
   }
 

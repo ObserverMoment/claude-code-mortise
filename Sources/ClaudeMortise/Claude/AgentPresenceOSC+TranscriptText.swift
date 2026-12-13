@@ -47,6 +47,14 @@ nonisolated extension AgentPresenceOSC {
   static let sessionReportID = "${__ppid:-0}"
 
   static func emitChunkedShell(
+    kind: String, bodyKey: String, fallback: String?,
+    source: String = "$__in", id: String = sessionReportID
+  ) -> String {
+    emitChunkedShell(
+      kind: kind, extract: bodyExtractShell(source: source, bodyKey: bodyKey), fallback: fallback, id: id)
+  }
+
+  static func emitChunkedShell(
     kind: String, extract: String, fallback: String?, id: String
   ) -> String {
     let payload = chunkPayload(kind: kind)

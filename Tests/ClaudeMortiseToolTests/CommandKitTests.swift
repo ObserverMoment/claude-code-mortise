@@ -30,6 +30,17 @@ struct CommandKitTests {
     #expect(skill.contains("--confirm"))
   }
 
+  @Test func thePluginBuiltFromACommandCarriesItsExtraHooks() throws {
+    let app = MortiseApp(name: "Notes", toolName: "notes")
+    let extraHooks = ["SessionStart": ["printf 'hello'"]]
+
+    let plugin = try MortisePlugin(app: app, tool: Notes.self, extraHooks: extraHooks)
+
+    let skill = SkillDocument.make(for: Notes.self, app: app)
+    #expect(plugin == (try MortisePlugin(app: app, skill: skill, extraHooks: extraHooks)))
+    #expect(plugin != (try MortisePlugin(app: app, skill: skill)))
+  }
+
   private struct Notes: ParsableCommand {
     static let configuration = CommandConfiguration(
       abstract: "Work with notes.", subcommands: [Add.self, Delete.self])

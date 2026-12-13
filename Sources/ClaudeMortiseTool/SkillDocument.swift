@@ -41,7 +41,7 @@ public nonisolated enum SkillDocument {
 }
 
 nonisolated extension MortisePlugin {
-  public init(app: MortiseApp, tool: any ParsableCommand.Type) throws {
-    try self.init(app: app, skill: SkillDocument.make(for: tool, app: app))
+  public init(app: MortiseApp, tool: any ParsableCommand.Type, extraHooks: [String: [String]] = [:]) throws {
+    try self.init(app: app, skill: SkillDocument.make(for: tool, app: app), extraHooks: extraHooks)
   }
 }

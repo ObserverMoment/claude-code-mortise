@@ -15,7 +15,11 @@ nonisolated enum ClaudeHooks {
     let timeout = ClaudeHookCommand.timeoutSeconds
   }
 
-  static let awaitingInputToolMatcher = AgentPresenceOSC.unannouncedTools.joined(separator: "|")
+  static let planToolMatcher = AgentPresenceOSC.planToolName
+  static let questionToolMatcher = AgentPresenceOSC.questionToolName
+  static let toDoWrittenOrUpdatedMatcher =
+    "\(AgentPresenceOSC.todoWriteToolName)|\(AgentPresenceOSC.taskUpdateToolName)"
+  static let toDoCreatedMatcher = AgentPresenceOSC.taskCreateToolName
 
   static let needsUserNotificationMatcher =
     "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|quota_auto_resume_stale"
@@ -26,38 +30,44 @@ nonisolated enum ClaudeHooks {
 
   static let byEvent: [String: [Group]] = {
     let toolStarted = ClaudeHookCommand.toolStarted(unannouncedTools: AgentPresenceOSC.unannouncedTools)
-    let toolEnded = ClaudeHookCommand.composite(events: [.busy], forwardStdinAsNotification: false)
-    let awaitingInput = ClaudeHookCommand.composite(events: [.awaitingInput], forwardStdinAsNotification: false)
     let awaitingInputAndNotify = ClaudeHookCommand.composite(
       events: [.awaitingInput], forwardStdinAsNotification: true)
+    let notifyOnly = ClaudeHookCommand.composite(events: [], forwardStdinAsNotification: true)
+    let compacting = ClaudeHookCommand.composite(events: [.compacting], forwardStdinAsNotification: false)
 
     return [
       "SessionStart": [Group(command: ClaudeHookCommand.sessionStart())],
       "PostModelSwitch": [Group(command: ClaudeHookCommand.modelSwitched())],
-      "UserPromptSubmit": [
-        Group(command: ClaudeHookCommand.composite(events: [.busy, .promptSubmitted], forwardStdinAsNotification: false))
-      ],
+      "UserPromptSubmit": [Group(command: ClaudeHookCommand.promptSubmitted())],
       "PreToolUse": [
         Group(matcher: "", command: toolStarted),
-        Group(matcher: awaitingInputToolMatcher, command: awaitingInput),
+        Group(matcher: planToolMatcher, command: ClaudeHookCommand.plan()),
+        Group(matcher: questionToolMatcher, command: ClaudeHookCommand.question()),
       ],
-      "PostToolUse": [Group(matcher: "", command: toolEnded)],
-      "PostToolUseFailure": [Group(matcher: "", command: toolEnded)],
+      "PostToolUse": [
+        Group(matcher: "", command: ClaudeHookCommand.toolEnded(outcome: .succeeded)),
+        Group(matcher: toDoWrittenOrUpdatedMatcher, command: ClaudeHookCommand.toDo(reading: .toolInput)),
+        Group(matcher: toDoCreatedMatcher, command: ClaudeHookCommand.toDo(reading: .toolResponse)),
+        Group(matcher: questionToolMatcher, command: ClaudeHookCommand.answer()),
+      ],
+      "PostToolUseFailure": [Group(matcher: "", command: ClaudeHookCommand.toolEnded(outcome: .failed))],
+      "PermissionRequest": [Group(matcher: "", command: ClaudeHookCommand.permissionRequested())],
+      "SubagentStart": [Group(matcher: "", command: ClaudeHookCommand.subagentStarted())],
+      "SubagentStop": [Group(matcher: "", command: ClaudeHookCommand.subagentStopped())],
       "Notification": [
         Group(matcher: needsUserNotificationMatcher, command: awaitingInputAndNotify),
-        Group(
-          matcher: passingNotificationMatcher,
-          command: ClaudeHookCommand.composite(events: [], forwardStdinAsNotification: true)),
+        Group(matcher: passingNotificationMatcher, command: notifyOnly),
       ],
-      "PreCompact": [
-        Group(command: ClaudeHookCommand.composite(events: [.compacting], forwardStdinAsNotification: false))
-      ],
+      "PreCompact": [Group(command: compacting)],
       "Stop": [Group(command: ClaudeHookCommand.stop())],
-      "SessionEnd": [
-        Group(
-          matcher: "",
-          command: ClaudeHookCommand.composite(events: [.sessionEnd, .idle], forwardStdinAsNotification: false))
-      ],
+      "StopFailure": [Group(command: ClaudeHookCommand.stopFailure())],
+      "SessionEnd": [Group(matcher: "", command: ClaudeHookCommand.sessionEnd())],
     ]
   }()
+
+  static func byEvent(adding extraHooks: [String: [String]]) -> [String: [Group]] {
+    let extraGroups = extraHooks.mapValues { commands in commands.map { Group(command: $0) } }
+
+    return byEvent.merging(extraGroups) { ours, extra in ours + extra }
+  }
 }

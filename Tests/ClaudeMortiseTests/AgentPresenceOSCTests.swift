@@ -13,7 +13,7 @@ struct AgentPresenceOSCTests {
     #expect(
       AgentPresenceOSC.parseMailChunk(id: "claude", metadata: "kind=mail;id=7;seq=1;total=\(max + 1);body=QUJD") == nil)
     #expect(
-      AgentPresenceOSC.parseMailChunk(id: "claude", metadata: "kind=mail;id=7;seq=1;total=999999999;body=QUJD")
+      AgentPresenceOSC.parsePromptChunk(id: "claude", metadata: "kind=prompt;id=7;seq=1;total=999999999;body=QUJD")
         == nil)
     #expect(
       AgentPresenceOSC.parseMailChunk(id: "claude", metadata: "kind=mail;id=\(longID);seq=1;total=1;body=QUJD") == nil)
@@ -24,6 +24,169 @@ struct AgentPresenceOSCTests {
     #expect(AgentPresenceOSC.parseFields("kind=mail;kind=notify") == nil)
     #expect(!AgentPresenceOSC.isNotifyMetadata("kind=mail;kind=notify"))
     #expect(AgentPresenceOSC.parse(id: "claude", metadata: "event=busy;pid=1;pid=2")?.pid == 2)
+  }
+
+  @Test func aSubagentStartCarriesItsIDAndTypeAndAStopItsID() {
+    let type = Data("plugin:code reviewer".utf8).base64EncodedString()
+
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=agentstart;id=;name=;subagent=a1b2;body=\(type)")
+        == .subagentStarted(agentID: "a1b2", type: "plugin:code reviewer"))
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=agentstart;id=;name=;subagent=a1b2;body=")
+        == .subagentStarted(agentID: "a1b2", type: nil))
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=agentstop;id=;name=;subagent=a1b2")
+        == .subagentStopped(agentID: "a1b2"))
+  }
+
+  @Test func aSubagentSignalNeedsASafeAgentID() {
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=agentstart;subagent=;body=") == nil)
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=agentstop;subagent=a/b") == nil)
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=agentstop") == nil)
+  }
+
+  @Test func aToolSignalFromASubagentIsWrappedWithItsAgentID() {
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=start;id=toolu_01A;name=Read;subagent=a1b2;body=")
+        == .inSubagent(agentID: "a1b2", .started(toolUseID: "toolu_01A", name: "Read", detail: nil)))
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=fail;id=toolu_01A;name=Read;subagent=a1b2")
+        == .inSubagent(agentID: "a1b2", .ended(toolUseID: "toolu_01A", name: "Read", outcome: .failed)))
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=end;id=toolu_01A;name=Read;subagent=")
+        == .ended(toolUseID: "toolu_01A", name: "Read", outcome: .succeeded))
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=start;id=;name=Read;subagent=a1b2") == nil)
+  }
+
+  @Test func aStartToolSignalCarriesItsIDNameAndDetail() {
+    let detail = Data("Run the tests".utf8).base64EncodedString()
+
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=start;id=toolu_01A;name=Bash;body=\(detail)")
+        == .started(toolUseID: "toolu_01A", name: "Bash", detail: "Run the tests"))
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=start;id=toolu_01B;name=TodoWrite;body=")
+        == .started(toolUseID: "toolu_01B", name: "TodoWrite", detail: nil))
+  }
+
+  @Test func anEndToolSignalCarriesItsOutcomeAndNoDetail() {
+    let detail = Data("Run the tests".utf8).base64EncodedString()
+
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=end;id=toolu_01A;name=Bash;body=\(detail)")
+        == .ended(toolUseID: "toolu_01A", name: "Bash", outcome: .succeeded))
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=fail;id=toolu_01A;name=Bash")
+        == .ended(toolUseID: "toolu_01A", name: "Bash", outcome: .failed))
+  }
+
+  @Test func aToolSignalNeedsBothIDAndNameToStartButEitherToEnd() {
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=start;id=;name=Bash") == nil)
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=start;id=toolu_01A;name=") == nil)
+
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=end;id=;name=Bash")
+        == .ended(toolUseID: nil, name: "Bash", outcome: .succeeded))
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=end;id=toolu_01A;name=")
+        == .ended(toolUseID: "toolu_01A", name: nil, outcome: .succeeded))
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=end;id=;name=") == nil)
+  }
+
+  @Test func aToolSignalWithAnUnknownPhaseOrAnotherKindIsRejected() {
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=later;id=t;name=Bash") == nil)
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;id=t;name=Bash") == nil)
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=mail;phase=end;id=t;name=Bash") == nil)
+  }
+
+  @Test func aToolSignalDropsAnOversizedOrUnsafeIDOrName() {
+    let longName = String(repeating: "a", count: AgentPresenceOSC.toolNameByteBudget + 1)
+    let longID = String(repeating: "a", count: AgentPresenceOSC.toolUseIDByteBudget + 1)
+
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=end;id=;name=\(longName)") == nil)
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=end;id=;name=Ba sh") == nil)
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=start;id=\(longID);name=Bash") == nil)
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=end;id=t/1;name=Bash")
+        == .ended(toolUseID: nil, name: "Bash", outcome: .succeeded))
+  }
+
+  @Test func aToolSignalKeepsAnIDAndNameAtExactlyTheirByteBudgets() {
+    let fullID = String(repeating: "a", count: AgentPresenceOSC.toolUseIDByteBudget)
+    let fullName = String(repeating: "n", count: AgentPresenceOSC.toolNameByteBudget)
+
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=start;id=\(fullID);name=\(fullName)")
+        == .started(toolUseID: fullID, name: fullName, detail: nil))
+  }
+
+  @Test func aToolSignalDropsANonASCIIName() {
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=start;id=toolu_01A;name=Bäsh") == nil)
+  }
+
+  @Test func aStartToolSignalWithAnUndecodableDetailStartsWithoutOne() {
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=start;id=toolu_01A;name=Bash;body=!!not-base64!!")
+        == .started(toolUseID: "toolu_01A", name: "Bash", detail: nil))
+  }
+
+  @Test func aPermissionSignalCarriesItsToolAndDetailWithOrWithoutAnID() {
+    let command = Data("rm -rf build".utf8).base64EncodedString()
+
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=ask;id=toolu_01A;name=Bash;body=\(command)")
+        == .permissionRequested(toolUseID: "toolu_01A", name: "Bash", detail: "rm -rf build", isDetailCut: false))
+    #expect(
+      AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=ask;id=;name=mcp__github__create_issue;body=")
+        == .permissionRequested(toolUseID: nil, name: "mcp__github__create_issue", detail: nil, isDetailCut: false))
+  }
+
+  @Test func aPermissionSignalWithoutAToolNameIsDropped() {
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=ask;id=toolu_01A;name=") == nil)
+    #expect(AgentPresenceOSC.parseToolSignal(metadata: "kind=tool;phase=ask;id=toolu_01A;name=Ba sh") == nil)
+  }
+
+  @Test func aPermissionDetailThatFillsItsByteBudgetIsMarkedAsCut() {
+    let budget = AgentPresenceOSC.permissionDetailByteBudget
+    let detail = { (byteCount: Int) in Data(String(repeating: "x", count: byteCount).utf8).base64EncodedString() }
+
+    guard
+      case .permissionRequested(_, _, _, let isShortCut)? = AgentPresenceOSC.parseToolSignal(
+        metadata: "kind=tool;phase=ask;id=;name=Bash;body=\(detail(budget - 1))"),
+      case .permissionRequested(_, _, let full?, let isFullCut)? = AgentPresenceOSC.parseToolSignal(
+        metadata: "kind=tool;phase=ask;id=;name=Bash;body=\(detail(budget))")
+    else {
+      Issue.record("Expected two permission requests")
+      return
+    }
+
+    #expect(!isShortCut)
+    #expect(isFullCut)
+    #expect(full.utf8.count == budget)
+  }
+
+  @Test func onlyToolKindMetadataIsToolMetadata() {
+    #expect(AgentPresenceOSC.isToolMetadata("kind=tool;phase=end"))
+    #expect(!AgentPresenceOSC.isToolMetadata("event=busy"))
+    #expect(!AgentPresenceOSC.isToolMetadata("kind=notify;title=;body="))
+  }
+
+  @Test func aToolsDetailIsItsFirstTellingInputWithTheCommandAheadOfItsDescription() {
+    #expect(
+      AgentPresenceOSC.toolDetailKeys
+        == ["file_path", "notebook_path", "command", "description", "pattern", "url", "query", "skill"])
+    #expect(AgentPresenceOSC.toolDetail(in: ["description": "Run the tests", "command": "swift test"]) == "swift test")
+    #expect(AgentPresenceOSC.toolDetail(in: ["command": "", "description": "Run the tests"]) == "Run the tests")
+    #expect(AgentPresenceOSC.toolDetail(in: ["skill": "shipit", "query": "swift 6"]) == "swift 6")
+    #expect(AgentPresenceOSC.toolDetail(in: ["todos": "[]"]) == nil)
+    #expect(AgentPresenceOSC.toolDetail(in: [:]) == nil)
+  }
+
+  @Test func aToolsDetailReducesAPathToItsFileName() {
+    #expect(AgentPresenceOSC.toolDetail(in: ["file_path": "/repo/Sources/App.swift", "command": "ls"]) == "App.swift")
+    #expect(AgentPresenceOSC.toolDetail(in: ["notebook_path": "/repo/notes/a.ipynb"]) == "a.ipynb")
+    #expect(AgentPresenceOSC.toolDetail(in: ["url": "https://example.com/docs"]) == "https://example.com/docs")
   }
 
   @Test func parsesValidSignal() {
@@ -141,6 +304,21 @@ struct AgentPresenceOSCTests {
     let model = String(repeating: "m", count: AgentPresenceOSC.sessionTokenByteCap)
     let signal = AgentPresenceOSC.parse(id: "claude", metadata: "event=idle;model=\(model)")
     #expect(signal?.model == model)
+  }
+
+  @Test func aSessionEndForClearCarriesItsReason() {
+    let signal = AgentPresenceOSC.parse(id: "claude", metadata: "event=session_end;pid=42;endReason=clear")
+
+    #expect(signal?.eventRawValue == "session_end")
+    #expect(signal?.endReason == AgentPresenceOSC.clearReason)
+  }
+
+  @Test(arguments: ["prompt_input_exit", "logout", ""])
+  func aSessionEndForAnyOtherReasonCarriesNoClearReason(reason: String) {
+    let signal = AgentPresenceOSC.parse(id: "claude", metadata: "event=session_end;pid=42;endReason=\(reason)")
+
+    #expect(signal?.eventRawValue == "session_end")
+    #expect(signal?.endReason != AgentPresenceOSC.clearReason)
   }
 
   @Test func parsesTheAccountFolderAndTranscriptPathFromPaddedBase64() {

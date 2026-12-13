@@ -35,17 +35,10 @@ nonisolated enum ClaudeHookCommand {
   }
 
   static func stop() -> String {
-    func mailCurrentTurnTexts(skipsLastMessage: Bool) -> String {
-      AgentPresenceOSC.emitCurrentTurnTextsMailShell(
-        tailBytes: AgentPresenceOSC.stopHookTranscriptTailBytes,
-        newestCount: AgentPresenceOSC.stopHookResentTextCount,
-        skipsLastMessage: skipsLastMessage)
-    }
-
     let errorBranch =
       "\(AgentPresenceOSC.emitShell(event: .error, metadataSuffixVariable: sessionMetadataVariable)); "
       + "\(mailCurrentTurnTexts(skipsLastMessage: false)); "
-      + AgentPresenceOSC.emitFixedNotifyShell(title: errorNotifyTitle, body: errorNotifyBody)
+      + errorNotifyShell
 
     let background = AgentPresenceOSC.emitShell(event: .background, metadataSuffixVariable: sessionMetadataVariable)
     let idle = AgentPresenceOSC.emitShell(event: .idle, metadataSuffixVariable: sessionMetadataVariable)
@@ -60,6 +53,25 @@ nonisolated enum ClaudeHookCommand {
       AgentPresenceOSC.stopTranscriptProbeShell(),
       #"if [ -n "$__apierr" ]; then \#(errorBranch); else \#(turnEndBranch); fi"#,
     ])
+  }
+
+  // Current Claude Code ends a turn on an API error (a usage limit, a lost sign-in) with StopFailure, not Stop.
+  static func stopFailure() -> String {
+    quiet([
+      AgentPresenceOSC.ttyResolveSnippet,
+      AgentPresenceOSC.stopTranscriptProbeShell(),
+      AgentPresenceOSC.emitShell(event: .error, metadataSuffixVariable: sessionMetadataVariable),
+      AgentPresenceOSC.lastMessageRawTextSnippet,
+      mailCurrentTurnTexts(skipsLastMessage: true),
+      AgentPresenceOSC.emitLastMessageTurnFailureShell(fallback: errorNotifyShell),
+    ])
+  }
+
+  private static func mailCurrentTurnTexts(skipsLastMessage: Bool) -> String {
+    AgentPresenceOSC.emitCurrentTurnTextsMailShell(
+      tailBytes: AgentPresenceOSC.stopHookTranscriptTailBytes,
+      newestCount: AgentPresenceOSC.stopHookResentTextCount,
+      skipsLastMessage: skipsLastMessage)
   }
 
   static func sessionStart() -> String {
@@ -78,8 +90,28 @@ nonisolated enum ClaudeHookCommand {
     ])
   }
 
+  static func sessionEnd() -> String {
+    quiet([
+      AgentPresenceOSC.ttyResolveSnippet,
+      AgentPresenceOSC.sessionEndReasonShell(),
+      AgentPresenceOSC.emitShell(event: .sessionEnd, metadataSuffixVariable: sessionMetadataVariable),
+      AgentPresenceOSC.emitShell(event: .idle),
+    ])
+  }
+
+  static func promptSubmitted() -> String {
+    quiet([
+      AgentPresenceOSC.ttyResolveSnippet,
+      AgentPresenceOSC.emitShell(event: .busy),
+      AgentPresenceOSC.emitShell(event: .promptSubmitted),
+      AgentPresenceOSC.readStdinSnippet,
+      AgentPresenceOSC.emitPromptShell(),
+    ])
+  }
+
   static func toolStarted(unannouncedTools: [String]) -> String {
-    let announceTool = AgentPresenceOSC.emitShell(event: .busy)
+    let announceTool = "\(AgentPresenceOSC.emitShell(event: .busy)); \(AgentPresenceOSC.emitToolStartedShell())"
+
     let announceUnlessUnannounced =
       unannouncedTools.isEmpty
       ? announceTool
@@ -96,6 +128,75 @@ nonisolated enum ClaudeHookCommand {
         skipsLastMessage: false),
     ])
   }
+
+  static func toolEnded(outcome: AgentPresenceOSC.ToolSignal.Outcome) -> String {
+    quiet([
+      AgentPresenceOSC.ttyResolveSnippet,
+      AgentPresenceOSC.emitShell(event: .busy),
+      AgentPresenceOSC.toolIdentityFromStdinSnippet,
+      AgentPresenceOSC.emitToolEndedShell(outcome: outcome),
+    ])
+  }
+
+  static func permissionRequested() -> String {
+    quiet([
+      AgentPresenceOSC.ttyResolveSnippet,
+      AgentPresenceOSC.permissionFieldsFromStdinSnippet,
+      AgentPresenceOSC.emitPermissionRequestedShell(),
+    ])
+  }
+
+  static func subagentStarted() -> String {
+    subagent(thenEmitting: AgentPresenceOSC.emitSubagentStartedShell())
+  }
+
+  static func subagentStopped() -> String {
+    subagent(thenEmitting: AgentPresenceOSC.emitSubagentStoppedShell())
+  }
+
+  private static func subagent(thenEmitting emitWhatHappened: String) -> String {
+    quiet([
+      AgentPresenceOSC.ttyResolveSnippet,
+      AgentPresenceOSC.subagentFieldsFromStdinSnippet,
+      emitWhatHappened,
+    ])
+  }
+
+  static func question() -> String {
+    awaitingInput(thenEmitting: AgentPresenceOSC.emitQuestionShell())
+  }
+
+  static func plan() -> String {
+    awaitingInput(thenEmitting: AgentPresenceOSC.emitPlanShell())
+  }
+
+  private static func awaitingInput(thenEmitting emitWhatIsAsked: String) -> String {
+    quiet([
+      AgentPresenceOSC.ttyResolveSnippet,
+      AgentPresenceOSC.emitShell(event: .awaitingInput),
+      AgentPresenceOSC.readStdinSnippet,
+      emitWhatIsAsked,
+    ])
+  }
+
+  static func answer() -> String {
+    capturedInput(thenEmitting: AgentPresenceOSC.emitAnswerShell())
+  }
+
+  static func toDo(reading source: AgentPresenceOSC.ToDoReportSource) -> String {
+    capturedInput(thenEmitting: AgentPresenceOSC.emitToDoShell(reading: source))
+  }
+
+  private static func capturedInput(thenEmitting emitWhatWasCaptured: String) -> String {
+    quiet([
+      AgentPresenceOSC.ttyResolveSnippet,
+      AgentPresenceOSC.readStdinSnippet,
+      emitWhatWasCaptured,
+    ])
+  }
+
+  private static let errorNotifyShell = AgentPresenceOSC.emitFixedNotifyShell(
+    title: errorNotifyTitle, body: errorNotifyBody)
 
   // A hook's output or failure must never reach Claude Code, which would show it to the user.
   private static func quiet(_ steps: [String]) -> String {
