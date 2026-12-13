@@ -6,8 +6,8 @@ executable and its command, and every other name is derived from those.
 
 It joins three things:
 
-- **Ghostty** draws the terminal. The package ships GhosttyKit 1.4.0, prebuilt with the patches in
-  `patches/ghostty`, so no app needs Zig.
+- **Ghostty** draws the terminal. The package ships GhosttyKit 1.4.0, prebuilt with the one patch in
+  `patches/ghostty` (the command wrapper), so no app needs Zig.
 - **zmx** keeps each terminal session alive when the app quits, and reports what the session prints. It ships
   prebuilt inside the package.
 - **Claude Code** runs in the terminal. A plugin the package writes gives it the app's command, a skill that
@@ -211,7 +211,7 @@ Publish the framework as a new release, then set `ghosttyKitRelease` and `ghostt
 `Package.swift` to the new tag and the checksum the script prints:
 
 ```bash
-gh release create ghostty-1.4.0-mortise.2 dist/GhosttyKit.xcframework.zip
+gh release create ghostty-1.4.0-mortise.3 dist/GhosttyKit.xcframework.zip
 ```
 
 Run the tests with `swift test`.

@@ -1,8 +1,8 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
-let ghosttyKitRelease = "ghostty-1.4.0-mortise.1"
-let ghosttyKitChecksum = "5ad2910a5ff5475e378af8daa10ff0250d28e24b70f3cf2e844c60c7dab7f21e"
+let ghosttyKitRelease = "ghostty-1.4.0-mortise.2"
+let ghosttyKitChecksum = "efdd1d74b896e8e43a8e43bb1b3210dc9da3efd98ccd59266a9dc56863d53598"
 
 let package = Package(
   name: "ClaudeMortise",
