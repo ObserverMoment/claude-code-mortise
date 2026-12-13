@@ -56,7 +56,7 @@ public nonisolated struct MortiseApp: Sendable, Equatable {
     return lstat(executableURL.path(percentEncoded: false), &info) == 0 && info.st_mode & S_IFMT == S_IFLNK
   }
 
-  // Run through a link outside the app, Bundle.main is not the app, and sandboxed it has no URL to read.
+  // Run through a link, Bundle.main may not be the app, and in the sandbox reading its bundleURL crashes.
   static var hostBundle: Bundle {
     let isMainBundleTheApp = Bundle.main.bundleIdentifier != nil
     guard !isMainBundleTheApp, let executable = executableURL?.resolvingSymlinksInPath() else { return .main }
