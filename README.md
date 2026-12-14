@@ -13,7 +13,9 @@ It joins three things:
 - **Claude Code** runs in the terminal. A plugin the package writes gives it the app's command, a skill that
   teaches the command, and hooks that report what Claude is doing.
 
-It supports Claude Code only. Split panes, tab bars, windows and the terminal view itself stay in each app.
+It supports Claude Code only. `ClaudeMortiseTerminal` is a ready terminal view for an app that shows one
+terminal at a time, such as a dock. Split panes, tab bars and windows stay in each app, and an app that needs
+them draws Ghostty itself with `GhosttyKit`.
 
 ## How it works
 
@@ -77,6 +79,7 @@ run (macOS caps a socket path at 104 bytes), tabs fall back to a plain shell wit
 | `ClaudeMortise` | Names, tab environment, the plugin and hooks, signal parsing, the zmx client and watchers, the app's socket server, the bundled zmx and Ghostty resources |
 | `ClaudeMortiseTool` | The command kit: `--json`, `--dry-run`, `--confirm`, `ToolFailure`, `AppSocket`, the skill builder |
 | `GhosttyKit` | The prebuilt, patched Ghostty framework, downloaded from this repository's releases |
+| `ClaudeMortiseTerminal` | One Ghostty terminal as a SwiftUI view, with a scroll bar over its history: `TerminalSurface`, `TerminalSurfaceView`, `TerminalLaunch` |
 
 ## Adopting it in an app
 
@@ -190,6 +193,36 @@ Pass `environment` as the Ghostty surface's environment, and `launch.command` an
 command and command wrapper (the wrapper field comes from the command-wrapper patch). Only kill or clean up
 sessions that carry this app's prefix.
 
+To show the tab with the package's own view instead of drawing Ghostty yourself, depend on
+`.external(name: "ClaudeMortiseTerminal")` in place of `GhosttyKit`. Once at launch, before any surface, hand it
+the app's Ghostty config file (or `nil` for Ghostty's defaults):
+
+```swift
+TerminalSurface.prepareProcess(configFile: myGhosttyConfigFile)
+```
+
+Then keep one `TerminalSurface` per tab and show it:
+
+```swift
+let surface = TerminalSurface(
+  launch: TerminalLaunch(
+    workingDirectory: folder,
+    command: launch.command,
+    commandWrapper: launch.commandWrapper,
+    environment: environment))
+surface.onClose = { tabEnded() }
+
+TerminalSurfaceView(surface: surface)
+```
+
+`onClose` runs when the tab's process exits. `runCommandLine("claude")` types a line and presses Return, and
+`close()` ends the surface; the zmx session lives on until its shell exits.
+Set `takesKeyboardFocusWhenShown` for a terminal that opens on request, such as a dock. Dropped text that holds a
+line break or an escape character asks before it is inserted.
+
+`OuterSession` (in `ClaudeMortise`) names the zmx and Claude Code variables of a session the app itself was
+started from; leave them out of a tab's environment.
+
 ### 8. Read the signals
 
 ```swift
@@ -247,4 +280,5 @@ Publish the framework as a new release, then set `ghosttyKitRelease` and `ghostt
 gh release create ghostty-1.4.0-mortise.3 dist/GhosttyKit.xcframework.zip
 ```
 
-Run the tests with `swift test`.
+Run the tests with `swift test`. `ClaudeMortiseTerminal` has no test target here, because `swift test` cannot link
+the GhosttyKit framework; its tests run in Cmdr (`Modules/Features/Environments/Tests/GhosttyTerminalTests.swift`).
