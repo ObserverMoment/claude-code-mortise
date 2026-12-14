@@ -198,6 +198,11 @@ nonisolated enum ClaudeHookCommand {
     ])
   }
 
+  // Some events read a hook's output as a decision or as model context, so this one only reports.
+  static func forwarded(event: String) -> String {
+    capturedInput(thenEmitting: AgentPresenceOSC.emitForwardedHookShell(event: event))
+  }
+
   private static let errorNotifyShell = AgentPresenceOSC.emitFixedNotifyShell(
     title: errorNotifyTitle, body: errorNotifyBody)
 

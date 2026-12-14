@@ -9,6 +9,7 @@ public nonisolated struct MailAssembler: Equatable, Sendable {
   public enum Body: Equatable, Sendable {
     case text
     case object
+    case raw
   }
 
   private struct Partial: Equatable, Sendable {
@@ -84,6 +85,7 @@ public nonisolated struct MailAssembler: Equatable, Sendable {
     switch body {
     case .text: AgentPresenceOSC.decodeMailBody(joined)?.trimmingCharacters(in: .whitespacesAndNewlines)
     case .object: AgentPresenceOSC.decodeObjectBody(joined)
+    case .raw: AgentPresenceOSC.decodeForwardedHookPayload(joined)
     }
   }
 }

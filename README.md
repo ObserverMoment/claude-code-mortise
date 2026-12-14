@@ -55,6 +55,8 @@ At launch the app writes a Claude Code plugin to its plugin folder. It holds:
 
 - a skill built from the command's `--help`, so Claude and `--help` never disagree;
 - the hooks that report Claude's state.
+- one forwarder on the hook events the package reads nothing else from (`AgentPresenceOSC.forwardedHookEvents`),
+  which sends the event's name and the first 8 KB of its payload for the app to show.
 
 Each tab sets `CLAUDE_CODE_PLUGIN_DIRS` to this app's plugin only (Claude Code 2.1.280 or later). An inherited
 list is replaced, so an app started from another app's tab never runs both apps' hooks.
