@@ -217,6 +217,11 @@ TerminalSurfaceView(surface: surface)
 
 `onClose` runs when the tab's process exits. `runCommandLine("claude")` types a line and presses Return, and
 `close()` ends the surface; the zmx session lives on until its shell exits.
+An app with one terminal can skip all of the above and step 8: `TerminalSession.live(toolSocketPath:)` owns the
+surface, its zmx session (saved across launches), the title, progress and Claude's status (`ClaudeStatus`: busy,
+needs input, idle), all observable. Call `open(in:)` when the terminal is first shown, `startClaude()` to type
+`claude`, and `restart(in:)` once `hasEnded` is true.
+
 Set `takesKeyboardFocusWhenShown` for a terminal that opens on request, such as a dock. Dropped text that holds a
 line break or an escape character asks before it is inserted.
 
