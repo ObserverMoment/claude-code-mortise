@@ -10,6 +10,7 @@ final class GhosttyRuntime {
   private static var liveSurfaceBits: Set<UInt> = []
   private static var isProcessPrepared = false
   private static var configFile: URL?
+  private(set) static var fontSize: Float?
 
   nonisolated final class SurfaceReference: Hashable {
     let surface: ghostty_surface_t
@@ -123,6 +124,17 @@ final class GhosttyRuntime {
       ghostty_init(1, buffer.baseAddress) == GHOSTTY_SUCCESS
     }
     guard initialised else { preconditionFailure("ghostty_init failed") }
+  }
+
+  static func setFontSize(points: Double) {
+    fontSize = Float(points)
+
+    let action = "set_font_size:\(points)"
+    for surfaceBits in liveSurfaceBits {
+      guard let surface = ghostty_surface_t(bitPattern: surfaceBits) else { continue }
+
+      _ = ghostty_surface_binding_action(surface, action, UInt(action.utf8.count))
+    }
   }
 
   func setAppFocus(_ focused: Bool) {

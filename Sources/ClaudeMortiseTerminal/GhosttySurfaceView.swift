@@ -374,6 +374,7 @@ final class GhosttySurfaceView: NSView {
     config.platform = ghostty_platform_u(
       macos: ghostty_platform_macos_s(nsview: Unmanaged.passUnretained(self).toOpaque()))
     config.scale_factor = backingScaleFactor()
+    config.font_size = GhosttyRuntime.fontSize ?? 0
     config.context = GHOSTTY_SURFACE_CONTEXT_WINDOW
 
     let workingDirectory = strdup(launch.workingDirectory.path(percentEncoded: false))
