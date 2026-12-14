@@ -84,11 +84,11 @@ struct MortisePluginTests {
     let notice = "printf 'The context files are in %s' \"$NOTES_FILES\""
     let packageSessionStart = try #require(ClaudeHooks.byEvent["SessionStart"])
 
-    let hooks = ClaudeHooks.byEvent(adding: ["SessionStart": [notice, "true"], "PostCompact": [notice]])
+    let hooks = ClaudeHooks.byEvent(adding: ["SessionStart": [notice, "true"], "FileChanged": [notice]])
 
     let added = [ClaudeHooks.Group(command: notice), ClaudeHooks.Group(command: "true")]
     #expect(hooks["SessionStart"] == packageSessionStart + added)
-    #expect(hooks["PostCompact"] == [ClaudeHooks.Group(command: notice)])
+    #expect(hooks["FileChanged"] == [ClaudeHooks.Group(command: notice)])
     #expect(hooks["Stop"] == ClaudeHooks.byEvent["Stop"])
     #expect(added.allSatisfy { $0.matcher == nil && $0.hooks.map(\.timeout) == [ClaudeHookCommand.timeoutSeconds] })
   }

@@ -315,6 +315,65 @@ struct ClaudeHookCommandTests {
       .compactMap { assembler.accept($0)?.body }
   }
 
+  @Test func everyForwardedEventRunsOnlyTheForwarderAndTheExcludedEventsRunNothing() {
+    for event in AgentPresenceOSC.forwardedHookEvents {
+      #expect(ClaudeHooks.byEvent[event] == [ClaudeHooks.Group(command: ClaudeHookCommand.forwarded(event: event))])
+    }
+
+    for excluded in ["Setup", "FileChanged", "WorktreeCreate", "WorktreeRemove", "MessageDisplay"] {
+      #expect(ClaudeHooks.byEvent[excluded] == nil)
+    }
+    #expect(ClaudeHooks.byEvent.count == 13 + AgentPresenceOSC.forwardedHookEvents.count)
+  }
+
+  @Test func aForwardedHookSendsItsPayloadUnderItsEventNameAndOutputsNothing() async throws {
+    let payload = #"{"hook_event_name":"TaskCreated","task_subject":"Quote \"this\"; a=b ünïcödé"}"#
+    let command = ClaudeHookCommand.forwarded(event: "TaskCreated")
+
+    let tty = try await runHookCommandCapturingTTY(command, env: [:], stdin: payload)
+
+    #expect(Self.forwardedPayloads(in: tty) == [ForwardedPayload(event: "TaskCreated", text: payload)])
+    #expect(command.hasSuffix(">/dev/null 2>&1 || true"))
+    #expect(!tty.contains("event="))
+  }
+
+  @Test func aForwardedHookSendsTheWholeCharactersThatFitItsByteBudget() async throws {
+    let budget = AgentPresenceOSC.forwardedHookPayloadByteBudget
+    let opening = #"{"instructions":""#
+    let fillingAllButTheLastByte = opening + String(repeating: "x", count: budget - opening.utf8.count - 1)
+    let payload = fillingAllButTheLastByte + #"é and more"}"#
+
+    let tty = try await runHookCommandCapturingTTY(
+      ClaudeHookCommand.forwarded(event: "InstructionsLoaded"), env: [:], stdin: payload)
+
+    #expect(
+      Self.forwardedPayloads(in: tty)
+        == [ForwardedPayload(event: "InstructionsLoaded", text: fillingAllButTheLastByte)])
+  }
+
+  @Test func aSignalNamingAnEventThatIsNotForwardedIsNoForwardedHook() {
+    let metadata = "kind=hook.PreToolUse;id=7;seq=1;total=1;body=e30="
+
+    #expect(!AgentPresenceOSC.isForwardedHookMetadata(metadata))
+    #expect(AgentPresenceOSC.parseForwardedHookChunk(id: AgentPresenceOSC.agentID, metadata: metadata) == nil)
+  }
+
+  private struct ForwardedPayload: Equatable {
+    let event: String
+    let text: String
+  }
+
+  private static func forwardedPayloads(in tty: String) -> [ForwardedPayload] {
+    let signals = tty.matches(of: #/\u{1B}\]3008;(.*?)\u{1B}\\/#).map { String($0.1) }
+    var assembler = MailAssembler(body: .raw)
+
+    return signals.compactMap { TerminalSignal.contextFields(payload: $0) }
+      .compactMap { AgentPresenceOSC.parseForwardedHookChunk(id: $0.id, metadata: $0.metadata) }
+      .compactMap { forwarded in
+        assembler.accept(forwarded.chunk).map { ForwardedPayload(event: forwarded.event, text: $0.body) }
+      }
+  }
+
   private static func commandStrings(in groups: [ClaudeHooks.Group]) -> [String] {
     groups.flatMap { $0.hooks.map(\.command) }
   }
@@ -330,13 +389,12 @@ struct ClaudeHookCommandTests {
     #expect(command.contains("event=compacting"))
   }
 
-  @Test func claudePreCompactMapsToCompactingAndPostCompactIsUnmapped() throws {
+  @Test func claudePreCompactMapsToCompacting() throws {
     let groups = ClaudeHooks.byEvent
     let preCompact = try #require(groups["PreCompact"])
     let commands = Self.commandStrings(in: preCompact)
     #expect(!commands.isEmpty)
     #expect(commands.allSatisfy { $0.contains("event=compacting") })
-    #expect(groups["PostCompact"] == nil)
   }
 
   @Test func claudeStopProbesTranscriptForErrorButStillIdlesOtherwise() throws {
@@ -1862,8 +1920,10 @@ struct ClaudeHookCommandTests {
     #expect(tty.isEmpty)
   }
 
-  @Test func noHookReportsAModelSwitchBecauseTheStatusLineCarriesTheModel() {
-    #expect(ClaudeHooks.byEvent["PostModelSwitch"] == nil)
+  @Test func aModelSwitchIsOnlyForwardedBecauseTheStatusLineCarriesTheModel() {
+    #expect(
+      ClaudeHooks.byEvent["PostModelSwitch"]
+        == [ClaudeHooks.Group(command: ClaudeHookCommand.forwarded(event: "PostModelSwitch"))])
   }
 
   @Test func statusLineDropsTheContextWindowSuffixOfTheModelID() async throws {

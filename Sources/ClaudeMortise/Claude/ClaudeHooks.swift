@@ -35,7 +35,7 @@ nonisolated enum ClaudeHooks {
     let notifyOnly = ClaudeHookCommand.composite(events: [], forwardStdinAsNotification: true)
     let compacting = ClaudeHookCommand.composite(events: [.compacting], forwardStdinAsNotification: false)
 
-    return [
+    let handled = [
       "SessionStart": [Group(command: ClaudeHookCommand.sessionStart())],
       "UserPromptSubmit": [Group(command: ClaudeHookCommand.promptSubmitted())],
       "PreToolUse": [
@@ -62,6 +62,8 @@ nonisolated enum ClaudeHooks {
       "StopFailure": [Group(command: ClaudeHookCommand.stopFailure())],
       "SessionEnd": [Group(matcher: "", command: ClaudeHookCommand.sessionEnd())],
     ]
+
+    return handled.merging(forwardedByEvent) { handled, forwarded in handled + forwarded }
   }()
 
   static func byEvent(adding extraHooks: [String: [String]]) -> [String: [Group]] {
@@ -69,4 +71,9 @@ nonisolated enum ClaudeHooks {
 
     return byEvent.merging(extraGroups) { ours, extra in ours + extra }
   }
+
+  private static let forwardedByEvent: [String: [Group]] = Dictionary(
+    uniqueKeysWithValues: AgentPresenceOSC.forwardedHookEvents.map { event in
+      (event, [Group(command: ClaudeHookCommand.forwarded(event: event))])
+    })
 }
