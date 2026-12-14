@@ -104,7 +104,7 @@ final class GhosttyRuntime {
   }
 
   // setenv and unsetenv are unsafe while other threads spawn processes, so the app runs this at launch.
-  public static func prepareProcess(configFile: URL?) {
+  static func prepareProcess(configFile: URL?) {
     guard !isProcessPrepared else { return }
 
     self.configFile = configFile

@@ -13,8 +13,9 @@ It joins three things:
 - **Claude Code** runs in the terminal. A plugin the package writes gives it the app's command, a skill that
   teaches the command, and hooks that report what Claude is doing.
 
-It supports Claude Code only. `ClaudeMortiseTerminal` is a ready terminal view for an app that shows one terminal at a time, such as a dock. Split panes, tab bars and windows stay in each app, and an app that needs them draws
-Ghostty itself with `GhosttyKit`.
+It supports Claude Code only. `ClaudeMortiseTerminal` is a ready terminal view for an app that shows one
+terminal at a time, such as a dock. Split panes, tab bars and windows stay in each app, and an app that needs
+them draws Ghostty itself with `GhosttyKit`.
 
 ## How it works
 
@@ -216,6 +217,11 @@ TerminalSurfaceView(surface: surface)
 
 `onClose` runs when the tab's process exits. `runCommandLine("claude")` types a line and presses Return, and
 `close()` ends the surface; the zmx session lives on until its shell exits.
+Set `takesKeyboardFocusWhenShown` for a terminal that opens on request, such as a dock. Dropped text that holds a
+line break or an escape character asks before it is inserted.
+
+`OuterSession` (in `ClaudeMortise`) names the zmx and Claude Code variables of a session the app itself was
+started from; leave them out of a tab's environment.
 
 ### 8. Read the signals
 

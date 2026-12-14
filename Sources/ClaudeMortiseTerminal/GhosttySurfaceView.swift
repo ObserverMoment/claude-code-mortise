@@ -90,6 +90,7 @@ final class GhosttySurfaceView: NSView {
   private(set) var surface: ghostty_surface_t?
   private let runtime: GhosttyRuntime
   private let launch: TerminalLaunch
+  var takesKeyboardFocusWhenShown = false
   private var surfaceRef: GhosttyRuntime.SurfaceReference?
   private var trackingArea: NSTrackingArea?
   private var lastAppliedBackingSize: CGSize = .zero
@@ -201,18 +202,21 @@ final class GhosttySurfaceView: NSView {
       focusDidChange(false)
     }
 
-    claimKeyboardFocusIfUnclaimed()
+    if let window {
+      runtime.setColorScheme(effectiveAppearance)
+      claimKeyboardFocus(in: window)
+    }
+
     observeScreen()
     updateContentScale()
     notifySizeChanged()
   }
 
-  private func claimKeyboardFocusIfUnclaimed() {
-    guard let window else { return }
-
+  private func claimKeyboardFocus(in window: NSWindow) {
     let responder = window.firstResponder
     let isUnclaimed = responder == nil || responder === window || responder is GhosttySurfaceView
-    if isUnclaimed { window.makeFirstResponder(self) }
+
+    if takesKeyboardFocusWhenShown || isUnclaimed { window.makeFirstResponder(self) }
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -1184,9 +1188,26 @@ extension GhosttySurfaceView {
       string: pasteboard.string(forType: .string))
     guard let content else { return false }
 
-    sendText(content)
+    guard Self.couldRunWhenDropped(content) else {
+      sendText(content)
+      return true
+    }
+
+    requestConfirmation(
+      title: "Insert text that may run commands?",
+      detail: content,
+      confirmTitle: "Insert"
+    ) { [weak self] approved in
+      if approved { self?.sendText(content) }
+    }
     return true
   }
+
+  static func couldRunWhenDropped(_ text: String) -> Bool {
+    text.unicodeScalars.contains { Self.scalarsThatCanRunDroppedText.contains($0) }
+  }
+
+  private static let scalarsThatCanRunDroppedText: Set<Unicode.Scalar> = ["\n", "\r", "\u{1B}"]
 
   static func droppedContent(urlString: String?, fileURLs: [URL], string: String?) -> String? {
     if let urlString { return NSPasteboard.ghosttyEscape(urlString) }

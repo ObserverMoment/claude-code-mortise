@@ -7,6 +7,11 @@ public final class TerminalSurface {
     surfaceView = GhosttySurfaceView(launch: launch)
   }
 
+  public var takesKeyboardFocusWhenShown: Bool {
+    get { surfaceView.takesKeyboardFocusWhenShown }
+    set { surfaceView.takesKeyboardFocusWhenShown = newValue }
+  }
+
   public var onClose: (() -> Void)? {
     get { surfaceView.bridge.onClose }
     set { surfaceView.bridge.onClose = newValue }
