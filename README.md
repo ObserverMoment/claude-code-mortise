@@ -203,6 +203,11 @@ the app's Ghostty config file (or `nil` for Ghostty's defaults):
 TerminalSurface.prepareProcess(configFile: myGhosttyConfigFile)
 ```
 
+An app with a font size setting calls `TerminalSurface.setFontSize(matchingAppText:)` with that size at launch and
+whenever it changes: open terminals resize at once, new ones start at that size, and Ghostty's `reset_font_size`
+returns to it. Terminal text is one point smaller than the app's, because monospaced text looks larger at the same
+size. The size overrides any `font-size` in the app's Ghostty config file.
+
 Then keep one `TerminalSurface` per tab and show it:
 
 ```swift

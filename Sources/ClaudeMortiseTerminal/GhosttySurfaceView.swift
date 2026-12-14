@@ -338,7 +338,7 @@ final class GhosttySurfaceView: NSView {
   func performBindingAction(_ action: String) {
     guard let surface else { return }
 
-    _ = action.withCString { ghostty_surface_binding_action(surface, $0, UInt(action.utf8.count)) }
+    GhosttyRuntime.performBindingAction(action, on: surface)
   }
 
   func requestConfirmation(

@@ -10,6 +10,8 @@ final class GhosttyRuntime {
   private static var liveSurfaceBits: Set<UInt> = []
   private static var isProcessPrepared = false
   private static var configFile: URL?
+  private static var fontSize: Double?
+  private static var isAppCreated = false
 
   nonisolated final class SurfaceReference: Hashable {
     let surface: ghostty_surface_t
@@ -72,6 +74,7 @@ final class GhosttyRuntime {
     }
 
     self.app = app
+    Self.isAppCreated = true
 
     let center = NotificationCenter.default
     observers.append(
@@ -123,6 +126,19 @@ final class GhosttyRuntime {
       ghostty_init(1, buffer.baseAddress) == GHOSTTY_SUCCESS
     }
     guard initialised else { preconditionFailure("ghostty_init failed") }
+  }
+
+  static func setFontSize(points: Double) {
+    guard points != fontSize else { return }
+
+    fontSize = points
+    guard isAppCreated else { return }
+
+    shared.reloadConfig()
+  }
+
+  static func performBindingAction(_ action: String, on surface: ghostty_surface_t) {
+    _ = action.withCString { ghostty_surface_binding_action(surface, $0, UInt(action.utf8.count)) }
   }
 
   func setAppFocus(_ focused: Bool) {
@@ -527,6 +543,19 @@ final class GhosttyRuntime {
     ghostty_config_free(clone)
   }
 
+  private func reloadConfig() {
+    guard let app, let config = Self.loadConfig() else { return }
+
+    let appTarget = ghostty_target_s(tag: GHOSTTY_TARGET_APP, target: ghostty_target_u())
+    setConfig(config)
+    reapplyConfig(to: appTarget, app: app)
+
+    // A config change keeps a size set by hand, so each open terminal resets to the new one.
+    for ref in surfaceRefs {
+      Self.performBindingAction("reset_font_size", on: ref.surface)
+    }
+  }
+
   private func setConfig(_ config: ghostty_config_t) {
     if let existing = self.config {
       ghostty_config_free(existing)
@@ -630,12 +659,34 @@ final class GhosttyRuntime {
     }
 
     if let configFile {
-      configFile.path(percentEncoded: false).withCString { ghostty_config_load_file(config, $0) }
+      load(configFile, into: config)
+    }
+
+    if let fontSize, let fontSizeFile = writeFontSizeFile(points: fontSize) {
+      load(fontSizeFile, into: config)
     }
 
     ghostty_config_finalize(config)
     logDiagnostics(of: config)
     return config
+  }
+
+  private static func load(_ file: URL, into config: ghostty_config_t) {
+    file.path(percentEncoded: false).withCString { ghostty_config_load_file(config, $0) }
+  }
+
+  // Ghostty's embedding API reads settings only from files.
+  private static func writeFontSizeFile(points: Double) -> URL? {
+    let processID = ProcessInfo.processInfo.processIdentifier
+    let file = URL.temporaryDirectory.appending(path: "claude-mortise-\(processID)-font-size.conf")
+
+    do {
+      try "font-size = \(points)\n".write(to: file, atomically: true, encoding: .utf8)
+      return file
+    } catch {
+      logger.error("Could not write the terminal font size: \(error)")
+      return nil
+    }
   }
 
   private static func logDiagnostics(of config: ghostty_config_t) {

@@ -1,3 +1,4 @@
+import ClaudeMortise
 import SwiftUI
 
 public final class TerminalSurface {
@@ -20,6 +21,10 @@ public final class TerminalSurface {
   // Ghostty reads its resources folder and config once per process, so an app calls this at launch, before any surface.
   public static func prepareProcess(configFile: URL?) {
     GhosttyRuntime.prepareProcess(configFile: configFile)
+  }
+
+  public static func setFontSize(matchingAppText appTextPoints: Double) {
+    GhosttyRuntime.setFontSize(points: TerminalFontSize.points(matchingAppText: appTextPoints))
   }
 
   public func runCommandLine(_ commandLine: String) {
