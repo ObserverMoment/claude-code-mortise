@@ -184,10 +184,6 @@ final class GhosttyRuntime {
     Self.liveSurfaceBits.remove(UInt(bitPattern: ref.surface))
   }
 
-  func scrollbarAppearanceName() -> NSAppearance.Name {
-    lastColorScheme == GHOSTTY_COLOR_SCHEME_DARK ? .darkAqua : .aqua
-  }
-
   private static func runtime(from userdata: UnsafeMutableRawPointer?) -> GhosttyRuntime? {
     guard let userdata else { return nil }
 

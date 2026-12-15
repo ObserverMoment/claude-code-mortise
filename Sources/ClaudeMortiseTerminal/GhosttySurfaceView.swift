@@ -222,7 +222,6 @@ final class GhosttySurfaceView: NSView {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     runtime.setColorScheme(effectiveAppearance)
-    scrollWrapper?.refreshAppearance()
   }
 
   override func viewDidChangeBackingProperties() {
@@ -322,10 +321,6 @@ final class GhosttySurfaceView: NSView {
   func updateScrollbar(_ scrollbar: ghostty_action_scrollbar_s) {
     lastScrollbar = scrollbar
     scrollWrapper?.updateScrollbar(scrollbar)
-  }
-
-  func scrollbarAppearanceName() -> NSAppearance.Name {
-    runtime.scrollbarAppearanceName()
   }
 
   func setMouseShape(_ shape: ghostty_action_mouse_shape_e) {

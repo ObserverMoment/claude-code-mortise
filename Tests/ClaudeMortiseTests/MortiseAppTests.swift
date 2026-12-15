@@ -12,7 +12,8 @@ struct MortiseAppTests {
     #expect(app.zmxSessionPrefix == "notes-dev-")
     #expect(app.socketDirectory == "/tmp/notes-dev-\(getuid())")
     #expect(app.socketPathVariable == "NOTES_SOCKET_PATH")
-    #expect(app.pluginDirectory.path(percentEncoded: false).hasSuffix("/notes-dev/claude-plugin/"))
+    #expect(app.supportDirectory.path(percentEncoded: false).hasSuffix("/Application Support/notes-dev/"))
+    #expect(app.pluginDirectory == app.supportDirectory.appending(path: "claude-plugin", directoryHint: .isDirectory))
   }
 
   @Test func slugsAreShortLowercaseAndNeverEmpty() {
