@@ -29,6 +29,7 @@ them draws Ghostty itself with `GhosttyKit`.
 | zmx session prefix | `tally-` |
 | Socket folder | `/tmp/tally-<uid>` |
 | Socket variable in each tab | `TALLY_SOCKET_PATH` |
+| Support folder | `~/Library/Application Support/tally` |
 | Plugin folder | `~/Library/Application Support/tally/claude-plugin` |
 
 A Dev build needs a different name, such as "Tally Dev", so its sessions, sockets and plugin stay apart. An app
@@ -202,6 +203,11 @@ the app's Ghostty config file (or `nil` for Ghostty's defaults):
 ```swift
 TerminalSurface.prepareProcess(configFile: myGhosttyConfigFile)
 ```
+
+The terminal follows its window's light or dark look live when the config names both themes, as in
+`theme = light:<file>,dark:<file>`. Ghostty reads those theme files again on every switch, and macOS deletes files
+in the temporary folder that nobody has opened for 3 days, so keep the config and its themes in a lasting folder
+such as `MortiseApp.host.supportDirectory`.
 
 An app with a font size setting calls `TerminalSurface.setFontSize(matchingAppText:)` with that size at launch and
 whenever it changes: open terminals resize at once, new ones start at that size, and Ghostty's `reset_font_size`

@@ -36,10 +36,12 @@ public nonisolated struct MortiseApp: Sendable, Equatable {
     bundleURL?.appending(path: "Contents/Resources/bin", directoryHint: .isDirectory)
   }
 
+  public var supportDirectory: URL {
+    URL.applicationSupportDirectory.appending(path: slug, directoryHint: .isDirectory)
+  }
+
   public var pluginDirectory: URL {
-    URL.applicationSupportDirectory
-      .appending(path: slug, directoryHint: .isDirectory)
-      .appending(path: "claude-plugin", directoryHint: .isDirectory)
+    supportDirectory.appending(path: "claude-plugin", directoryHint: .isDirectory)
   }
 
   static func slug(of name: String) -> String {
