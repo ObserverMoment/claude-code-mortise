@@ -26,7 +26,6 @@ final class GhosttySurfaceScrollView: NSView {
     documentView.addSubview(surfaceView)
     addSubview(scrollView)
     surfaceView.scrollWrapper = self
-    refreshAppearance()
 
     observe(NSView.boundsDidChangeNotification, of: scrollView.contentView) {
       $0.synchronizeSurfaceView()
@@ -39,7 +38,7 @@ final class GhosttySurfaceScrollView: NSView {
     }
     observe(NSScrollView.didLiveScrollNotification, of: scrollView) { $0.handleLiveScroll() }
     observe(NSScroller.preferredScrollerStyleDidChangeNotification, of: nil) { wrapper in
-      wrapper.refreshAppearance()
+      wrapper.scrollView.scrollerStyle = .overlay
       wrapper.synchronizeCoreSurface()
     }
   }
@@ -72,11 +71,6 @@ final class GhosttySurfaceScrollView: NSView {
   func updateScrollbar(_ scrollbar: ghostty_action_scrollbar_s) {
     self.scrollbar = scrollbar
     synchronizeScrollView()
-  }
-
-  func refreshAppearance() {
-    scrollView.appearance = NSAppearance(named: surfaceView.scrollbarAppearanceName())
-    scrollView.scrollerStyle = .overlay
   }
 
   static func reportedSurfaceSize(scrollContentSize: CGSize, surfaceFrameSize: CGSize) -> CGSize? {
