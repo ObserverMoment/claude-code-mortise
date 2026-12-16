@@ -3,7 +3,7 @@ import GhosttyKit
 import UniformTypeIdentifiers
 
 extension NSPasteboard {
-  private static let ghosttyEscapeCharacters = "\\ ()[]{}<>\"'`!#$&;|*?\t"
+  private static let scalarsToEscape = Set("\\ ()[]{}<>\"'`!#$&;|*?\t".unicodeScalars)
 
   static let ghosttySelection = NSPasteboard(name: .init("com.mitchellh.ghostty.selection"))
 
@@ -16,9 +16,7 @@ extension NSPasteboard {
   }
 
   static func ghosttyEscape(_ text: String) -> String {
-    ghosttyEscapeCharacters.reduce(text) { escaped, character in
-      escaped.replacing(String(character), with: "\\\(character)")
-    }
+    text.unicodeScalars.map { scalarsToEscape.contains($0) ? "\\\($0)" : String($0) }.joined()
   }
 
   static func ghosttyEscapedPaths(_ urls: [URL]) -> String {
