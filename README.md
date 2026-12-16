@@ -92,8 +92,9 @@ Read more: loupe review-runs show 2026-12-15-1432
 - The hook waits at most 1 second for the app. If anything fails it prints nothing and succeeds, so it never blocks
   a message.
 - A value cannot close or forge the block: angle brackets are swapped for look-alikes, and control and invisible
-  characters are removed. Titles stop at 80 characters and the note at 4,000. The trail of earlier screens goes
-  first, then the selection, and the note says how many lines were left out.
+  characters are removed. An id this changes is marked as not exact, and a read-more command it would change is left
+  out, because it would no longer run. Titles stop at 80 characters and the note at 4,000. The trail of earlier
+  screens goes first, then the selection, and the note says how many lines were left out.
 
 ### Signals flow one way
 
@@ -210,7 +211,7 @@ server.onQuery = { resource, parameters, reply in
 ```
 
 Reply with `succeed(createdID:)` when a command creates something the tool should name. Without `onQuery`, the
-app answers every query with a failure.
+app answers every query of its own with a failure.
 
 Keep the server alive for the app's life and call `shutdown()` on quit.
 
@@ -241,6 +242,9 @@ userView.onShowItem(ofKind: "note", describedAs: "A note in the open folder, by 
 - Each read-more command is a list of arguments for the app's own tool. The package adds the tool's name and
   quotes the arguments.
 - A show handler only navigates. It must not bring the app to the front or take the keyboard from the terminal.
+  The command waits 10 seconds for it, then reports a failure, so never wait in a handler for the user.
+- `ShowItemCommand` is named `show`. In a tool that has its own `show`, as Tally's does, rename that one or nest
+  `ShowItemCommand` under another command.
 
 ### 7. Start each tab with the environment and a zmx session
 

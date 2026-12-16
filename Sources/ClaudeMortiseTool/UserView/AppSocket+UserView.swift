@@ -14,15 +14,17 @@ nonisolated extension AppSocket {
     return UserViewSocketContract.showableKinds(in: rows)
   }
 
-  func showItem(ofKind kind: String, id: String) throws {
+  func showItem(ofKind kind: String, id: String, isPreview: Bool) throws {
+    guard !isPreview else { return try checkThatItemsCanBeShown(ofKind: kind) }
+
     let parameters = [UserViewSocketContract.kindKey: kind, UserViewSocketContract.idKey: id]
 
     _ = try query(UserViewSocketContract.showItemQuery, parameters: parameters, launchesApp: false)
   }
 
-  func checkThatItemsCanBeShown(ofKind kind: String) throws {
+  private func checkThatItemsCanBeShown(ofKind kind: String) throws {
     let knownKinds = try showableKinds()
-    guard !knownKinds.map(\.kind).contains(kind) else { return }
+    guard !knownKinds.map(\.name).contains(kind) else { return }
 
     throw ToolFailure(UserViewShowableKind.messageForUnknownKind(kind, in: app, knowing: knownKinds))
   }

@@ -7,8 +7,8 @@ public nonisolated struct ShowItemCommand: ParsableCommand {
     abstract: "Show the user one item in the app, such as the one you are talking about.",
     discussion: """
       Moves the app to the item, so the user sees it beside this terminal. Give the item's kind and id; --list \
-      prints the kinds the running app can show. The "Open" and "Selected" lines of the user-view note use the \
-      same kinds and ids.
+      prints the kinds the running app can show. A kind and id from the user-view note work here when --list \
+      has that kind. Where the note marks an id as not exact, take it from `user-view --json`.
 
       It only navigates. It never changes, saves, posts or deletes anything, and the keyboard stays in the \
       terminal. Use it when the user asks to see something, or when showing the item you mention helps them. Do \
@@ -48,12 +48,7 @@ public nonisolated struct ShowItemCommand: ParsableCommand {
       return try output.print(ShowableKindList(kinds: socket.showableKinds()))
     }
 
-    if dryRun.isOn {
-      try socket.checkThatItemsCanBeShown(ofKind: kind)
-    } else {
-      try socket.showItem(ofKind: kind, id: id)
-    }
-
+    try socket.showItem(ofKind: kind, id: id, isPreview: dryRun.isOn)
     try output.print(ShownItem(app: socket.app.name, kind: kind, id: id, isPreview: dryRun.isOn))
   }
 }
@@ -64,7 +59,7 @@ nonisolated struct ShowableKindList: ToolOutput {
   var text: String {
     guard !kinds.isEmpty else { return "The app has no items it can show." }
 
-    return kinds.map { "\($0.kind)\t\($0.description)" }.joined(separator: "\n")
+    return kinds.map { "\($0.name)\t\($0.description)" }.joined(separator: "\n")
   }
 }
 

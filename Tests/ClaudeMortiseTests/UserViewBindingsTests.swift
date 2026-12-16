@@ -50,6 +50,17 @@ struct UserViewBindingsTests {
     #expect(bindings.snapshot().selectedItems.isEmpty)
   }
 
+  @Test func goingToAnotherScreenKeepsTheOpenItemAndTheSelection() {
+    let note = UserViewItem(kind: "note", id: "n-1")
+    bindings.opened(note)
+    bindings.selectionChanged(to: [note])
+
+    bindings.navigated(to: ["Elsewhere"])
+
+    #expect(bindings.snapshot().openItem == note)
+    #expect(bindings.snapshot().selectedItems == [note])
+  }
+
   @Test func aChangedFactKeepsItsPlaceAndANilValueRemovesIt() {
     bindings.factChanged(label: "Folder", value: "inbox")
     bindings.factChanged(label: "Sync", value: "on")
@@ -111,7 +122,7 @@ struct UserViewBindingsTests {
     try await bindings.showItem(ofKind: "note", id: "n-1")
 
     #expect(shown == ["new"])
-    #expect(bindings.showableKinds == [UserViewShowableKind(kind: "note", description: "New")])
+    #expect(bindings.showableKinds == [UserViewShowableKind(name: "note", description: "New")])
   }
 
   @Test func anUnknownKindNamesTheKnownOnes() async {

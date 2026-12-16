@@ -343,8 +343,7 @@ public nonisolated enum ZmxAttach {
   }
 
   public static func shellQuote(_ value: String) -> String {
-    let escaped = value.replacing("'", with: "'\\''")
-    return "'\(escaped)'"
+    ShellWord.alwaysQuoted(value)
   }
 }
 

@@ -24,20 +24,22 @@ public nonisolated enum UserViewSocketContract {
     rows.compactMap { row in
       guard let kind = row[kindKey], let description = row[descriptionKey] else { return nil }
 
-      return UserViewShowableKind(kind: kind, description: description)
+      return UserViewShowableKind(name: kind, description: description)
     }
   }
 
   static func rows(for snapshot: UserViewSnapshot) throws -> [[String: String]] {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
-    let encoded = String(bytes: try encoder.encode(snapshot), encoding: .utf8)
+    guard let encoded = String(bytes: try encoder.encode(snapshot), encoding: .utf8) else {
+      throw UserViewRefusal("What the user is looking at could not be encoded.")
+    }
 
-    return [[snapshotKey: encoded ?? ""]]
+    return [[snapshotKey: encoded]]
   }
 
   static func rows(for showableKinds: [UserViewShowableKind]) -> [[String: String]] {
-    showableKinds.map { [kindKey: $0.kind, descriptionKey: $0.description] }
+    showableKinds.map { [kindKey: $0.name, descriptionKey: $0.description] }
   }
 }
 

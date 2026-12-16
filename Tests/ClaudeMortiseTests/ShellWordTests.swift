@@ -6,6 +6,7 @@ import Testing
 struct ShellWordTests {
   @Test(arguments: [
     "plain", "", "two words", "it's", "$(touch /tmp/x)", "`id`", "a;b", "a\nb", "\"quoted\"", "*", "~", "é", "-n",
+    "x'\u{301}; echo run; '\u{301}", "x'\u{200D}; echo run; #", "x'\u{FE0F}; echo run; #",
   ])
   func aShellReadsAQuotedWordBackUnchanged(word: String) throws {
     let shell = Process()

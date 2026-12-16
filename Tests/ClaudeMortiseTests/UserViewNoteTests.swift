@@ -65,26 +65,26 @@ struct UserViewNoteTests {
     let hostileItem = UserViewItem(kind: attack, id: attack, title: attack, detail: attack)
     let note = Self.note(
       for: Self.snapshot(
-        appName: "\(attack)\"", screenPath: [attack, attack], openItem: hostileItem,
+        appName: "\(attack)\"\u{301}", screenPath: [attack, attack], openItem: hostileItem,
         selectedItems: [hostileItem, hostileItem, UserViewItem(kind: "file", id: attack)],
         facts: [.init(label: attack, value: attack)], readMoreCommands: [attack],
         previousScreens: [.init(path: [attack], leftAt: Self.takenAt)]))
 
     let lines = note.split(whereSeparator: \.isNewline)
     let allowedStarts = [
-      "<user-view app=", "The user is", "Screen: x", "x‹", "Open: x", "Selected: ", "Before this: x",
+      "<user-view app=", "The user is", "Screen: x", "x‹", "Open: x", "Selected: x", "Selected: file x",
+      "Before this: x", "Left out, too long or unsafe to print: 1 line.", "</user-view>",
     ]
-    let startsOfTheRest = ["Read more: x", "</user-view>"]
 
     #expect(note.components(separatedBy: "<user-view").count == 2)
     #expect(note.components(separatedBy: "</user-view>").count == 2)
     #expect(note.hasSuffix("\n</user-view>"))
-    #expect(lines.allSatisfy { line in (allowedStarts + startsOfTheRest).contains { line.hasPrefix($0) } })
+    #expect(lines.allSatisfy { line in allowedStarts.contains { line.hasPrefix($0) } })
     #expect(lines.first?.filter { $0 == "\"" }.count == 4)
   }
 
   @Test func controlAndInvisibleCharactersAreRemoved() {
-    let hidden = "a\u{1B}]52;c\u{07}b\u{202E}c\u{200B}d\u{E0041}e\tf"
+    let hidden = "a\u{1B}]52;c\u{07}b\u{202E}c\u{200B}d\u{E0041}e\u{E0100}\u{FE0F}\u{34F}\u{3164}\u{2800}\tf"
 
     let lines = Self.lines(of: Self.snapshot(facts: [.init(label: "Branch", value: hidden)]))
 
@@ -134,7 +134,43 @@ struct UserViewNoteTests {
     #expect(lines.filter { $0.hasPrefix("Fact ") }.count == facts.count)
     #expect(lines.contains("Read more: notes show n-1"))
     #expect(!lines.contains { $0.hasPrefix("Selected:") || $0.hasPrefix("Before this:") })
-    #expect(lines.contains { $0.hasPrefix("Left out to keep this short: 2 lines.") })
+    #expect(lines.contains { $0.hasPrefix("Left out, too long or unsafe to print: 2 lines.") })
+  }
+
+  @Test func aShortTrailGoesBeforeALongSelectionDoes() {
+    let facts = (1...11).map { UserViewSnapshot.Fact(label: "\($0)", value: String(repeating: "v", count: 300)) }
+    let findings = (1...10).map { UserViewItem(kind: "finding", id: "\($0)" + String(repeating: "f", count: 60)) }
+    let trail = [UserViewSnapshot.PreviousScreen(path: ["Inbox"], leftAt: Self.takenAt)]
+
+    let lines = Self.lines(of: Self.snapshot(selectedItems: findings, facts: facts, previousScreens: trail))
+
+    #expect(!lines.contains { $0.hasPrefix("Before this:") })
+  }
+
+  @Test(arguments: ["a<b>.swift", String(repeating: "i", count: 301), "a\nb"])
+  func anIDTheNoteHadToChangeIsMarked(id: String) {
+    let item = UserViewItem(kind: "file", id: id)
+
+    let one = Self.note(for: Self.snapshot(openItem: item))
+    let several = Self.note(for: Self.snapshot(selectedItems: [item, item]))
+
+    #expect(one.contains("[not the exact id, see --json]"))
+    #expect(several.contains("[not the exact id, see --json]"))
+  }
+
+  @Test(arguments: ["notes show '\(String(repeating: "i", count: 301))'", "notes show 'a<b>'", "notes show 'a\nb'"])
+  func aReadMoreCommandThatWouldNoLongerRunIsLeftOut(command: String) {
+    let lines = Self.lines(of: Self.snapshot(readMoreCommands: ["notes list", command]))
+
+    #expect(lines.filter { $0.hasPrefix("Read more:") } == ["Read more: notes list"])
+    #expect(lines.contains { $0.hasPrefix("Left out, too long or unsafe to print: 1 line.") })
+  }
+
+  @Test func aSelectionOfLongItemsStillNamesTheFirst() {
+    let emoji = String(repeating: "🚀", count: 400)
+    let items = [String](repeating: emoji, count: 3).map { UserViewItem(kind: "file", id: $0, detail: $0) }
+
+    #expect(Self.note(for: Self.snapshot(selectedItems: items)).contains("Selected: file 🚀"))
   }
 
   @Test func noSnapshotMakesANoteLongerThanTheCap() {
@@ -149,7 +185,7 @@ struct UserViewNoteTests {
         readMoreCommands: [String](repeating: long, count: 100),
         previousScreens: [.init(path: [long], leftAt: Self.takenAt)]))
 
-    #expect(note.utf16.count <= UserViewNote.maxLength)
+    #expect(note.unicodeScalars.count <= UserViewNote.maxLength)
     #expect(note.contains("\nScreen: "))
     #expect(note.contains("\nOpen: "))
     #expect(note.hasSuffix("</user-view>"))

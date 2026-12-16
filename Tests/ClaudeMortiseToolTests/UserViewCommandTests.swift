@@ -17,7 +17,7 @@ struct UserViewCommandTests {
   @Test func aToolWithTheCommandGetsAHookThatRunsTheAppsOwnCopy() {
     let file = #"'/Applications/Rich'\''s Notes.app/Contents/Resources/bin/notes'"#
 
-    #expect(Self.promptHooks(of: Notes.self) == ["\(file) user-view --for-hook 2>/dev/null || true"])
+    #expect(Self.promptHooks(of: Notes.self) == ["cat >/dev/null; \(file) user-view --for-hook 2>/dev/null || true"])
   }
 
   @Test func theHookFollowsACommandAddedBelowAnother() {
@@ -68,6 +68,15 @@ struct UserViewCommandTests {
     #expect(throws: Never.self) { try command.run() }
   }
 
+  @Test func aHookWaitsForLessTimeThanClaudeCodeGivesIt() throws {
+    let inAHook = try #require(try UserViewCommand.parseAsRoot(["--for-hook"]) as? UserViewCommand)
+    let typed = try #require(try UserViewCommand.parseAsRoot([]) as? UserViewCommand)
+
+    #expect(inAHook.replyTimeout <= .seconds(1))
+    #expect(inAHook.replyTimeout < .seconds(ClaudeHookCommand.timeoutSeconds))
+    #expect(typed.replyTimeout == AppSocket.replyTimeout)
+  }
+
   @Test func theHelpHidesTheHookFlag() {
     #expect(!UserViewCommand.helpMessage().contains(UserViewCommand.hookFlag))
   }
@@ -103,6 +112,7 @@ struct UserViewCommandTests {
     let output = Pipe()
     process.executableURL = URL(filePath: "/bin/sh")
     process.arguments = ["-c", hook]
+    process.standardInput = FileHandle.nullDevice
     process.standardOutput = output
     process.standardError = FileHandle.nullDevice
     try process.run()

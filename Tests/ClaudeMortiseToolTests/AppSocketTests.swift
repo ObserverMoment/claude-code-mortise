@@ -86,49 +86,95 @@ struct AppSocketTests {
     #expect(createdID == "new")
   }
 
-  @Test func theUserViewAndShowRequestsNeverReachTheAppsOwnHandlers() async throws {
+  @Test func theToolReadsTheViewTheAppReported() async throws {
     let app = Self.appOfItsOwn()
     let server = try Self.server(for: app)
     defer { Self.stop(server, of: app) }
+    let bindings = UserViewBindings(app: app, now: { Date(timeIntervalSince1970: 1_000) })
+    bindings.navigated(to: ["Inbox"])
+    bindings.navigated(to: ["Note"])
+    bindings.opened(UserViewItem(kind: "note", id: "n-1", title: "Shopping", detail: "line 4"))
+    server.userViewBindings = bindings
 
+    let snapshot = try await Self.offTheMainActor { try AppSocket(app: app).userView() }
+
+    #expect(snapshot == bindings.snapshot())
+  }
+
+  @Test func showReachesTheHandlerAndAPreviewDoesNot() async throws {
+    let app = Self.appOfItsOwn()
+    let server = try Self.server(for: app)
+    defer { Self.stop(server, of: app) }
+    let shown = LockIsolated<[String]>([])
+    let bindings = UserViewBindings(app: app)
+    bindings.onShowItem(ofKind: "note", describedAs: "A note, by id") { id in shown.withValue { $0.append(id) } }
+    server.userViewBindings = bindings
+
+    let kinds = try await Self.offTheMainActor { try AppSocket(app: app).showableKinds() }
+    try await Self.offTheMainActor { try AppSocket(app: app).showItem(ofKind: "note", id: "n-1", isPreview: true) }
+    #expect(kinds == [UserViewShowableKind(name: "note", description: "A note, by id")])
+    #expect(shown.value.isEmpty)
+
+    try await Self.offTheMainActor { try AppSocket(app: app).showItem(ofKind: "note", id: "n-1", isPreview: false) }
+    #expect(shown.value == ["n-1"])
+  }
+
+  @Test func showCarriesTheReasonAHandlerRefused() async throws {
+    let app = Self.appOfItsOwn()
+    let server = try Self.server(for: app)
+    defer { Self.stop(server, of: app) }
+    let bindings = UserViewBindings(app: app)
+    bindings.onShowItem(ofKind: "note", describedAs: "A note") { _ in throw UserViewRefusal("That note is locked.") }
+    server.userViewBindings = bindings
+
+    await #expect(throws: ToolFailure("That note is locked.")) {
+      try await Self.offTheMainActor { try AppSocket(app: app).showItem(ofKind: "note", id: "n-1", isPreview: false) }
+    }
+  }
+
+  @Test(arguments: [true, false])
+  func showingAnUnknownKindNamesTheKnownOnes(isPreview: Bool) async throws {
+    let app = Self.appOfItsOwn()
+    let server = try Self.server(for: app)
+    defer { Self.stop(server, of: app) }
+    let bindings = UserViewBindings(app: app)
+    bindings.onShowItem(ofKind: "note", describedAs: "A note") { _ in }
+    server.userViewBindings = bindings
+
+    let unknownKind = ToolFailure("\(app.name) cannot show an item of kind \"tag\". It can show: note.")
+    await #expect(throws: unknownKind) {
+      try await Self.offTheMainActor {
+        try AppSocket(app: app).showItem(ofKind: "tag", id: "red", isPreview: isPreview)
+      }
+    }
+  }
+
+  @Test(arguments: ["mortise.user-view", "mortise.showable-kinds", "mortise.show-item", "mortise.not-yet-known"])
+  func aQueryOfThePackagesOwnNeverReachesTheAppsHandler(query: String) async throws {
+    let app = Self.appOfItsOwn()
+    let server = try Self.server(for: app)
+    defer { Self.stop(server, of: app) }
     let queriesTheAppSaw = LockIsolated<[String]>([])
     server.onQuery = { resource, _, reply in
       queriesTheAppSaw.withValue { $0.append(resource) }
       reply.succeed(rows: [])
     }
+    server.userViewBindings = UserViewBindings(app: app)
 
-    let bindings = UserViewBindings(app: app, now: { Date(timeIntervalSince1970: 1_000) })
-    let shown = LockIsolated<[String]>([])
-    bindings.navigated(to: ["Inbox"])
-    bindings.onShowItem(ofKind: "note", describedAs: "A note, by id") { id in
-      guard id != "locked" else { throw UserViewRefusal("That note is locked.") }
+    _ = try? await Self.offTheMainActor { try AppSocket(app: app).query(query) }
 
-      shown.withValue { $0.append(id) }
-    }
-    server.userViewBindings = bindings
-
-    let socket = AppSocket(app: app)
-    let snapshot = try await Self.offTheMainActor { try socket.userView() }
-    let kinds = try await Self.offTheMainActor { try socket.showableKinds() }
-    try await Self.offTheMainActor { try socket.checkThatItemsCanBeShown(ofKind: "note") }
-    #expect(shown.value.isEmpty)
-    try await Self.offTheMainActor { try socket.showItem(ofKind: "note", id: "n-1") }
-
-    #expect(snapshot == bindings.snapshot())
-    #expect(kinds == [UserViewShowableKind(kind: "note", description: "A note, by id")])
-    #expect(shown.value == ["n-1"])
     #expect(queriesTheAppSaw.value.isEmpty)
+  }
 
-    await #expect(throws: ToolFailure("That note is locked.")) {
-      try await Self.offTheMainActor { try socket.showItem(ofKind: "note", id: "locked") }
-    }
-    let unknownKind = ToolFailure("\(app.name) cannot show an item of kind \"tag\". It can show: note.")
-    await #expect(throws: unknownKind) {
-      try await Self.offTheMainActor { try socket.showItem(ofKind: "tag", id: "red") }
-    }
-    await #expect(throws: unknownKind) {
-      try await Self.offTheMainActor { try socket.checkThatItemsCanBeShown(ofKind: "tag") }
-    }
+  @Test func neitherTheViewNorShowStartsAnAppThatIsNotRunning() {
+    let absent = MortiseApp(
+      name: "\(UUID().uuidString) Absent", toolName: "absent", bundleURL: URL(filePath: "/nonexistent/Absent.app"))
+    let socket = AppSocket(app: absent)
+    let notRunning = ToolFailure("\(absent.name) is not running.")
+
+    #expect(throws: notRunning) { try socket.userView() }
+    #expect(throws: notRunning) { try socket.showableKinds() }
+    #expect(throws: notRunning) { try socket.showItem(ofKind: "note", id: "n-1", isPreview: false) }
   }
 
   @Test func anAppWithoutBindingsRefusesInsteadOfAskingItsOwnHandler() async throws {
