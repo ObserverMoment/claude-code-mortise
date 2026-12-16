@@ -60,7 +60,7 @@ public nonisolated struct AppSocket: Sendable {
     return json
   }
 
-  private var unreadableReply: ToolFailure {
+  var unreadableReply: ToolFailure {
     ToolFailure("\(app.name) sent a reply this command cannot read.")
   }
 

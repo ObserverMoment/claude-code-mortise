@@ -66,14 +66,9 @@ struct AppSocketTests {
   }
 
   @Test func queriesAndCommandsReachTheRunningApp() async throws {
-    let app = MortiseApp(name: "Mortise Test \(UUID().uuidString)", toolName: "test")
-    let path = "\(app.socketDirectory)/\(AppSocketContract.socketFileName(pid: getpid()))"
-    let server = AppSocketServer(socketPath: path, prunesStaleSockets: false)
-    defer {
-      server.shutdown()
-      try? FileManager.default.removeItem(atPath: app.socketDirectory)
-    }
-    try #require(server.socketPath == path)
+    let app = Self.appOfItsOwn()
+    let server = try Self.server(for: app)
+    defer { Self.stop(server, of: app) }
 
     let receivedParameters = LockIsolated<[String: String]>([:])
     server.onQuery = { resource, parameters, reply in
@@ -89,6 +84,91 @@ struct AppSocketTests {
     #expect(rows == [["resource": "notes"]])
     #expect(receivedParameters.value == ["folder": "inbox"])
     #expect(createdID == "new")
+  }
+
+  @Test func theUserViewAndShowRequestsNeverReachTheAppsOwnHandlers() async throws {
+    let app = Self.appOfItsOwn()
+    let server = try Self.server(for: app)
+    defer { Self.stop(server, of: app) }
+
+    let queriesTheAppSaw = LockIsolated<[String]>([])
+    server.onQuery = { resource, _, reply in
+      queriesTheAppSaw.withValue { $0.append(resource) }
+      reply.succeed(rows: [])
+    }
+
+    let bindings = UserViewBindings(app: app, now: { Date(timeIntervalSince1970: 1_000) })
+    let shown = LockIsolated<[String]>([])
+    bindings.navigated(to: ["Inbox"])
+    bindings.onShowItem(ofKind: "note", describedAs: "A note, by id") { id in
+      guard id != "locked" else { throw UserViewRefusal("That note is locked.") }
+
+      shown.withValue { $0.append(id) }
+    }
+    server.userViewBindings = bindings
+
+    let socket = AppSocket(app: app)
+    let snapshot = try await Self.offTheMainActor { try socket.userView() }
+    let kinds = try await Self.offTheMainActor { try socket.showableKinds() }
+    try await Self.offTheMainActor { try socket.checkThatItemsCanBeShown(ofKind: "note") }
+    #expect(shown.value.isEmpty)
+    try await Self.offTheMainActor { try socket.showItem(ofKind: "note", id: "n-1") }
+
+    #expect(snapshot == bindings.snapshot())
+    #expect(kinds == [UserViewShowableKind(kind: "note", description: "A note, by id")])
+    #expect(shown.value == ["n-1"])
+    #expect(queriesTheAppSaw.value.isEmpty)
+
+    await #expect(throws: ToolFailure("That note is locked.")) {
+      try await Self.offTheMainActor { try socket.showItem(ofKind: "note", id: "locked") }
+    }
+    let unknownKind = ToolFailure("\(app.name) cannot show an item of kind \"tag\". It can show: note.")
+    await #expect(throws: unknownKind) {
+      try await Self.offTheMainActor { try socket.showItem(ofKind: "tag", id: "red") }
+    }
+    await #expect(throws: unknownKind) {
+      try await Self.offTheMainActor { try socket.checkThatItemsCanBeShown(ofKind: "tag") }
+    }
+  }
+
+  @Test func anAppWithoutBindingsRefusesInsteadOfAskingItsOwnHandler() async throws {
+    let app = Self.appOfItsOwn()
+    let server = try Self.server(for: app)
+    defer { Self.stop(server, of: app) }
+    server.onQuery = { _, _, reply in reply.succeed(rows: []) }
+
+    await #expect(throws: ToolFailure("This app does not share what the user is looking at.")) {
+      try await Self.offTheMainActor { try AppSocket(app: app).userView() }
+    }
+  }
+
+  @Test func anAppThatHasReportedNothingYetGivesNoView() async throws {
+    let app = Self.appOfItsOwn()
+    let server = try Self.server(for: app)
+    defer { Self.stop(server, of: app) }
+    server.userViewBindings = UserViewBindings(app: app)
+
+    await #expect(throws: ToolFailure("The app has not said what the user is looking at yet.")) {
+      try await Self.offTheMainActor { try AppSocket(app: app).userView() }
+    }
+  }
+
+  private static func appOfItsOwn() -> MortiseApp {
+    let startOfTheSocketFolderName = UUID().uuidString
+    return MortiseApp(name: "\(startOfTheSocketFolderName) Mortise Test", toolName: "test")
+  }
+
+  private static func server(for app: MortiseApp) throws -> AppSocketServer {
+    let path = "\(app.socketDirectory)/\(AppSocketContract.socketFileName(pid: getpid()))"
+    let server = AppSocketServer(socketPath: path, prunesStaleSockets: false)
+    try #require(server.socketPath == path)
+
+    return server
+  }
+
+  private static func stop(_ server: AppSocketServer, of app: MortiseApp) {
+    server.shutdown()
+    try? FileManager.default.removeItem(atPath: app.socketDirectory)
   }
 
   private nonisolated static func offTheMainActor<Value: Sendable>(

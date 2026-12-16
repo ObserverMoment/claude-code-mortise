@@ -12,9 +12,15 @@ public nonisolated struct JSONOutputOption: ParsableArguments {
   public func print(_ output: some ToolOutput) throws {
     guard isOn else { return Swift.print(Self.withoutTerminalControls(output.text)) }
 
+    Swift.print(try Self.json(output))
+  }
+
+  static func json(_ output: some ToolOutput) throws -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-    Swift.print(String(bytes: try encoder.encode(output), encoding: .utf8) ?? "")
+    encoder.dateEncodingStrategy = .iso8601
+
+    return String(bytes: try encoder.encode(output), encoding: .utf8) ?? ""
   }
 
   // Text from a run's results can carry escape sequences that would drive the terminal, such as a clipboard write.

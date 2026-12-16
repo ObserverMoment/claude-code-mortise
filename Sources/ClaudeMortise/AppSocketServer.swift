@@ -29,6 +29,7 @@ public final class AppSocketServer {
   public private(set) var socketPath: String?
   public var onDeeplink: ((URL, AppSocketReply) -> Void)?
   public var onQuery: ((_ resource: String, _ parameters: [String: String], AppSocketReply) -> Void)?
+  public var userViewBindings: UserViewBindings?
 
   private let listenStopped = LockIsolated(false)
 
@@ -127,6 +128,7 @@ public final class AppSocketServer {
     listenStopped.setValue(true)
     onDeeplink = nil
     onQuery = nil
+    userViewBindings = nil
 
     if let socketPath {
       unlink(socketPath)
@@ -187,10 +189,30 @@ public final class AppSocketServer {
 
       handler(deeplinkURL, reply)
 
+    case .query(let resource, let parameters)
+    where resource.hasPrefix(UserViewSocketContract.prefixOfQueriesThePackageAnswers):
+      guard let bindings = server?.userViewBindings else {
+        return reply.fail("This app does not share what the user is looking at.")
+      }
+
+      answer(resource, parameters, from: bindings, with: reply)
+
     case .query(let resource, let parameters):
       guard let handler = server?.onQuery else { return reply.fail("This app answers no queries.") }
 
       handler(resource, parameters, reply)
+    }
+  }
+
+  private static func answer(
+    _ query: String, _ parameters: [String: String], from bindings: UserViewBindings, with reply: AppSocketReply
+  ) {
+    Task {
+      do {
+        reply.succeed(rows: try await bindings.answer(query: query, parameters: parameters))
+      } catch {
+        reply.fail(error.localizedDescription)
+      }
     }
   }
 
