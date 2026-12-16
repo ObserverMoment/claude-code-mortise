@@ -34,7 +34,7 @@ public nonisolated enum SkillDocument {
     return ([header] + sections).joined(separator: "\n\n") + "\n"
   }
 
-  private static func commandPaths(below path: [any ParsableCommand.Type]) -> [[any ParsableCommand.Type]] {
+  static func commandPaths(below path: [any ParsableCommand.Type]) -> [[any ParsableCommand.Type]] {
     let subcommands = path.last!.configuration.subcommands
     return [path] + subcommands.flatMap { commandPaths(below: path + [$0]) }
   }
@@ -42,6 +42,11 @@ public nonisolated enum SkillDocument {
 
 nonisolated extension MortisePlugin {
   public init(app: MortiseApp, tool: any ParsableCommand.Type, extraHooks: [String: [String]] = [:]) throws {
-    try self.init(app: app, skill: SkillDocument.make(for: tool, app: app), extraHooks: extraHooks)
+    let hooksForTheUserView = UserViewCommand.hooks(for: app, tool: tool)
+
+    try self.init(
+      app: app,
+      skill: SkillDocument.make(for: tool, app: app),
+      extraHooks: extraHooks.merging(hooksForTheUserView) { extra, ours in extra + ours })
   }
 }

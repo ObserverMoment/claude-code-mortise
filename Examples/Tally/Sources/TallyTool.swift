@@ -6,7 +6,7 @@ struct TallyTool: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: MortiseApp.host.toolName,
     abstract: "Read and change the count that Tally shows.",
-    subcommands: [Show.self, Add.self, Reset.self]
+    subcommands: [Show.self, Add.self, Reset.self, UserViewCommand.self]
   )
 
   nonisolated static func send(_ change: TallyChange, dryRun: DryRunOption, output: JSONOutputOption) throws {
