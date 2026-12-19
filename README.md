@@ -295,6 +295,9 @@ TerminalSurfaceView(surface: surface)
 
 `onClose` runs when the tab's process exits. `runCommandLine("claude")` types a line and presses Return, and
 `close()` ends the surface; the zmx session lives on until its shell exits.
+A surface stops drawing while it is out of a window or its window cannot be seen (minimised, covered, on another
+Space), and keeps reading its process's output. To switch tabs without reattaching, keep the surfaces of hidden tabs
+and show one again in a new `TerminalSurfaceView`.
 An app with one terminal can skip all of the above and step 8: `TerminalSession.live(toolSocketPath:)` owns the
 surface, its zmx session (saved across launches), the title, progress and Claude's status (`ClaudeStatus`: busy,
 needs input, idle), all observable. Call `open(in:)` when the terminal is first shown, `startClaude()` to type

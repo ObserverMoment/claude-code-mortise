@@ -44,8 +44,26 @@ public struct TerminalSurfaceView: NSViewRepresentable {
   }
 
   public func makeNSView(context: Context) -> NSView {
-    surface.surfaceView.hostedView()
+    let host = NSView()
+    embed(in: host)
+    return host
   }
 
-  public func updateNSView(_ view: NSView, context: Context) {}
+  public func updateNSView(_ host: NSView, context: Context) {
+    guard surface.surfaceView.hostedView().superview == nil else { return }
+
+    embed(in: host)
+  }
+
+  // A kept surface can be shown by a new view before SwiftUI removes the old one, so each view lets go only of its own.
+  public static func dismantleNSView(_ host: NSView, coordinator: ()) {
+    for hosted in host.subviews { hosted.removeFromSuperview() }
+  }
+
+  private func embed(in host: NSView) {
+    let hosted = surface.surfaceView.hostedView()
+    hosted.frame = host.bounds
+    hosted.autoresizingMask = [.width, .height]
+    host.addSubview(hosted)
+  }
 }

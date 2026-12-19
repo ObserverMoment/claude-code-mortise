@@ -105,7 +105,7 @@ final class GhosttySurfaceView: NSView {
   private(set) var cellSize: CGSize = .zero
   private var lastScrollbar: ghostty_action_scrollbar_s?
   private var eventMonitor: Any?
-  private var screenObserver: NSObjectProtocol?
+  private var windowObservers: [NSObjectProtocol] = []
   private var ownedScrollWrapper: GhosttySurfaceScrollView?
 
   weak var scrollWrapper: GhosttySurfaceScrollView? {
@@ -172,7 +172,7 @@ final class GhosttySurfaceView: NSView {
   }
 
   func closeSurface() {
-    removeScreenObserver()
+    removeWindowObservers()
     bridge.onClose = nil
     ownedScrollWrapper = nil
     guard let surface else { return }
@@ -207,7 +207,8 @@ final class GhosttySurfaceView: NSView {
       claimKeyboardFocus(in: window)
     }
 
-    observeScreen()
+    observeWindow()
+    updateOcclusion()
     updateContentScale()
     notifySizeChanged()
   }
@@ -412,23 +413,34 @@ final class GhosttySurfaceView: NSView {
     setSurfaceFocus(false)
   }
 
-  private func observeScreen() {
-    removeScreenObserver()
+  private func observeWindow() {
+    removeWindowObservers()
     guard let window else { return }
 
-    screenObserver = NotificationCenter.default.addObserver(
-      forName: NSWindow.didChangeScreenNotification, object: window, queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.windowDidChangeScreen() }
-    }
+    windowObservers = [
+      NotificationCenter.default.addObserver(
+        forName: NSWindow.didChangeScreenNotification, object: window, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.windowDidChangeScreen() }
+      },
+      NotificationCenter.default.addObserver(
+        forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.updateOcclusion() }
+      },
+    ]
   }
 
-  private func removeScreenObserver() {
-    if let screenObserver {
-      NotificationCenter.default.removeObserver(screenObserver)
-    }
+  private func removeWindowObservers() {
+    windowObservers.forEach(NotificationCenter.default.removeObserver)
+    windowObservers = []
+  }
 
-    screenObserver = nil
+  private func updateOcclusion() {
+    guard let surface else { return }
+
+    let isVisible = window?.occlusionState.contains(.visible) ?? false
+    ghostty_surface_set_occlusion(surface, isVisible)
   }
 
   private func windowDidChangeScreen() {
