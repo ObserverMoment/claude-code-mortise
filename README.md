@@ -303,8 +303,10 @@ surface, its zmx session (saved across launches), the title, progress and Claude
 needs input, idle), all observable. Call `open(in:)` when the terminal is first shown, `startClaude()` to type
 `claude`, and `restart(in:)` once `hasEnded` is true.
 
-Set `takesKeyboardFocusWhenShown` for a terminal that opens on request, such as a dock. Dropped text that holds a
-line break or an escape character asks before it is inserted.
+Set `takesKeyboardFocusWhenShown` for a terminal that opens on request, such as a dock. To move the keyboard to a
+kept terminal, such as on a tab switch, call `takeKeyboardFocus()`: a shown terminal takes it at once, and a hidden
+one the next time it is shown, so its view need not be rebuilt. Dropped text that holds a line break or an escape
+character asks before it is inserted.
 
 `OuterSession` (in `ClaudeMortise`) names the zmx and Claude Code variables of a session the app itself was
 started from; leave them out of a tab's environment.

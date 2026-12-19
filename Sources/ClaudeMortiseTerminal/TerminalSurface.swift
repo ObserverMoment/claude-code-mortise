@@ -27,6 +27,10 @@ public final class TerminalSurface {
     GhosttyRuntime.setFontSize(points: TerminalFontSize.points(matchingAppText: appTextPoints))
   }
 
+  public func takeKeyboardFocus() {
+    surfaceView.takeKeyboardFocus()
+  }
+
   public func runCommandLine(_ commandLine: String) {
     surfaceView.runCommandLine(commandLine)
   }

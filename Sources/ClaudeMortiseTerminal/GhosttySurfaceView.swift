@@ -91,6 +91,7 @@ final class GhosttySurfaceView: NSView {
   private let runtime: GhosttyRuntime
   private let launch: TerminalLaunch
   var takesKeyboardFocusWhenShown = false
+  private var takesKeyboardFocusOnceShown = false
   private var surfaceRef: GhosttyRuntime.SurfaceReference?
   private var trackingArea: NSTrackingArea?
   private var lastAppliedBackingSize: CGSize = .zero
@@ -213,11 +214,22 @@ final class GhosttySurfaceView: NSView {
     notifySizeChanged()
   }
 
+  func takeKeyboardFocus() {
+    guard let window else {
+      takesKeyboardFocusOnceShown = true
+      return
+    }
+
+    window.makeFirstResponder(self)
+  }
+
   private func claimKeyboardFocus(in window: NSWindow) {
     let responder = window.firstResponder
     let isUnclaimed = responder == nil || responder === window || responder is GhosttySurfaceView
+    let isAsked = takesKeyboardFocusWhenShown || takesKeyboardFocusOnceShown
+    takesKeyboardFocusOnceShown = false
 
-    if takesKeyboardFocusWhenShown || isUnclaimed { window.makeFirstResponder(self) }
+    if isAsked || isUnclaimed { window.makeFirstResponder(self) }
   }
 
   override func viewDidChangeEffectiveAppearance() {
