@@ -117,6 +117,7 @@ run (macOS caps a socket path at 104 bytes), tabs fall back to a plain shell wit
 | `ClaudeMortiseTool` | The command kit: `--json`, `--dry-run`, `--confirm`, `ToolFailure`, `AppSocket`, the `user-view` and `show` commands, the skill builder |
 | `GhosttyKit` | The prebuilt, patched Ghostty framework, downloaded from this repository's releases |
 | `ClaudeMortiseTerminal` | One Ghostty terminal as a SwiftUI view, with a scroll bar over its history: `TerminalSurface`, `TerminalSurfaceView`, `TerminalLaunch` |
+| `ClaudeMortiseHeadless` | Claude Code with no terminal: `HeadlessSessionClient` starts a session that speaks the core's `AgentSession` events and commands. Links no Ghostty |
 
 ## Adopting it in an app
 
@@ -338,6 +339,51 @@ At each launch:
   the app's own old header, so a skill the person edited is never deleted.
 
 Sessions from before the change keep running in the background until the Mac restarts.
+
+## Sessions with no terminal
+
+An app that draws its own conversation can run Claude Code headless: no Ghostty, no zmx, no hooks. Each session
+is one `claude -p` process that swaps a line of JSON per message. The app gets an `AgentSession` from the core:
+a stream of `AgentSessionEvent` to read and one function that takes an `AgentSessionCommand`.
+
+```swift
+@Dependency(\.headlessSessionClient) var sessions
+
+let session = sessions.start(
+  AgentSessionLaunch(
+    workingDirectory: repository,
+    configDirectory: accountFolder,
+    name: "Fix the widget",
+    model: "claude-haiku-5-5"
+  )
+)
+
+Task {
+  for await event in session.events {
+    show(event)
+  }
+}
+
+await session.send(.send("Why does the widget flicker?"))
+```
+
+- **Asks** arrive as `permissionRequested`, `questionAsked` and `planProposed`, each with a request id. Answer
+  with `answerPermission`, `answerQuestion` or `answerPlan` and that id. `requestWithdrawn` means Claude Code
+  took the ask back, for example after `stop`.
+- **Text** arrives as `replyText` with the text so far. The same id repeats until `isComplete`.
+- **Settings** change mid-session with `setModel`, `setEffort`, `setPermissionMode` and `rename`, and each comes
+  back as an event. None is saved as the account's default.
+- **Resuming** takes `.resumed(idOrName:)`, so a session can be picked up by its readable name.
+- **Accounts** are config folders. `configDirectory` picks one, and `nil` is the default `~/.claude`.
+- **Ending**: send `.end`, or stop reading `events` (cancel the task that reads them). The session does not
+  outlive the app.
+
+The session starts through the user's login shell, so Claude Code's tools see the same `PATH` as a terminal.
+`Examples/Tally` has a Headless window (Window menu) that runs one session with every ask as a card.
+
+The tests replay messages recorded from Claude Code 2.1.353 driven by a fake model
+(`Tests/ClaudeMortiseHeadlessTests/Fixtures`), and check that each line the engine sends is the line that
+release accepted.
 
 ## Writing commands
 

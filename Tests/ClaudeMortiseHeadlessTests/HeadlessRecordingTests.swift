@@ -1,0 +1,365 @@
+import ClaudeMortise
+import Testing
+
+@testable import ClaudeMortiseHeadless
+
+struct HeadlessRecordingTests {
+  static let touchCommand = "touch /tmp/rig/project/made-by-fake.txt"
+  static let fakeReply = "Hello from the fake model. Second sentence here. "
+  static let questions = [
+    AgentQuestion(
+      question: "Which fruit?",
+      header: "Fruit",
+      options: [
+        AgentQuestionOption(label: "Apple", detail: "Red"), AgentQuestionOption(label: "Cherry", detail: "Small"),
+      ],
+      allowsSeveral: false
+    ),
+    AgentQuestion(
+      question: "Which sizes?",
+      header: "Sizes",
+      options: [AgentQuestionOption(label: "Small", detail: "S"), AgentQuestionOption(label: "Large", detail: "L")],
+      allowsSeveral: true
+    ),
+  ]
+  static let plan = "# Plan\n\n1. Do the thing\n2. Check it\n"
+
+  @Test func startUpReportsTheSessionThenItsModelAndEffort() throws {
+    let events = try Recording(named: "text").eventsWhenTheEngineSends([.send("SCENARIO:text go")])
+
+    guard case .started(let start) = events.first else {
+      Issue.record("The first event was \(String(describing: events.first))")
+      return
+    }
+
+    #expect(start.permissionMode == "default")
+    #expect(start.models.count == 5)
+    #expect(
+      start.models.first
+        == AgentModelChoice(
+          id: "default", name: "Default (recommended)", effortLevels: ["low", "medium", "high", "xhigh", "max"]
+        )
+    )
+    #expect(start.commands.count == 44)
+    #expect(
+      start.commands.first
+        == AgentCommandChoice(
+          name: "compact",
+          summary: "Free up context by summarizing the conversation so far",
+          argumentHint: "<optional custom summarization instructions>"
+        )
+    )
+    #expect(events.dropFirst().prefix(2) == [.modelChanged("claude-opus-5-5"), .effortChanged("medium")])
+  }
+
+  @Test func aReplyGrowsAsItStreamsThenCompletesUnderTheSameID() throws {
+    let events = try Recording(named: "text").eventsWhenTheEngineSends([.send("SCENARIO:text go")])
+
+    let replyID = "msg_fixture_05/0"
+    let textsSoFar = [
+      "Hello ", "Hello from ", "Hello from the ", "Hello from the fake ", "Hello from the fake model. ",
+      "Hello from the fake model. Second ", "Hello from the fake model. Second sentence ", Self.fakeReply,
+    ]
+    let streaming = textsSoFar.map { text in
+      AgentSessionEvent.replyText(AgentReplyText(id: replyID, text: text, isComplete: false))
+    }
+
+    #expect(
+      events.afterStartUp
+        == [.statusChanged(.busy)] + streaming + [
+          .replyText(AgentReplyText(id: replyID, text: Self.fakeReply, isComplete: true)),
+          .turnEnded(.completed),
+          .statusChanged(.idle),
+        ]
+    )
+  }
+
+  @Test func aCommandWaitsForPermissionThenRuns() throws {
+    let events = try Recording(named: "bash").eventsWhenTheEngineSends(
+      [.send("SCENARIO:bash go")], answering: Answer.permission(.allowOnce)
+    )
+
+    #expect(
+      events.afterStartUp.withoutTextStillStreaming == [
+        .statusChanged(.busy),
+        .replyText(AgentReplyText(id: "msg_fixture_06/0", text: "Running a command. ", isComplete: true)),
+        .toolStarted(AgentToolCall(id: "toolu_fixture_04", name: "Bash", detail: Self.touchCommand)),
+        .statusChanged(.needsInput),
+        .permissionRequested(
+          AgentPermissionRequest(
+            id: "4a41ef61-6d5a-428d-ab63-caa1e7e199c3",
+            toolCallID: "toolu_fixture_04",
+            tool: "Bash",
+            detail: Self.touchCommand,
+            alwaysAllowRule: "Bash(\(Self.touchCommand))"
+          )
+        ),
+        .statusChanged(.busy),
+        .toolEnded(callID: "toolu_fixture_04", succeeded: true),
+        .replyText(AgentReplyText(id: "msg_fixture_07/0", text: "All done. ", isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+      ]
+    )
+  }
+
+  @Test func allowingAlwaysMeansTheSameCommandIsNotAskedAgain() throws {
+    let events = try Recording(named: "bash-always").eventsWhenTheEngineSends(
+      [.send("SCENARIO:bash go"), .send("SCENARIO:bash again")], answering: Answer.permission(.allowAlways)
+    )
+
+    #expect(events.count { $0.isPermissionRequest } == 1)
+    #expect(
+      events.filter(\.isToolEvent) == [
+        .toolStarted(AgentToolCall(id: "toolu_fixture_13", name: "Bash", detail: Self.touchCommand)),
+        .toolEnded(callID: "toolu_fixture_13", succeeded: true),
+        .toolStarted(AgentToolCall(id: "toolu_fixture_14", name: "Bash", detail: Self.touchCommand)),
+        .toolEnded(callID: "toolu_fixture_14", succeeded: true),
+      ]
+    )
+  }
+
+  @Test func stoppingWithdrawsAnOpenPermissionRequest() throws {
+    let events = try Recording(named: "bash-hold").eventsWhenTheEngineSends([.send("SCENARIO:bash go"), .stop])
+
+    #expect(
+      events.afterStartUp.withoutTextStillStreaming.suffix(5) == [
+        .requestWithdrawn(requestID: "607f2d9e-7e03-4fdf-847a-34ac6f2d55c7"),
+        .statusChanged(.busy),
+        .toolEnded(callID: "toolu_fixture_05", succeeded: false),
+        .turnEnded(.stopped),
+        .statusChanged(.idle),
+      ]
+    )
+  }
+
+  @Test func denyingStopsTheTurnAndTheNextMessageStillRuns() throws {
+    let events = try Recording(named: "bash-deny-stop").eventsWhenTheEngineSends(
+      [.send("SCENARIO:bash go"), .send("SCENARIO:text after the denial")], answering: Answer.permission(.deny)
+    )
+
+    #expect(
+      events.afterStartUp.withoutTextStillStreaming.suffix(8) == [
+        .statusChanged(.busy),
+        .toolEnded(callID: "toolu_fixture_06", succeeded: false),
+        .turnEnded(.stopped),
+        .statusChanged(.idle),
+        .statusChanged(.busy),
+        .replyText(AgentReplyText(id: "msg_fixture_10/0", text: "All done. ", isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+      ]
+    )
+  }
+
+  @Test func aQuestionIsAskedOnceAndItsAnswerLetsTheTurnFinish() throws {
+    let picks = ["Which fruit?": ["Cherry"], "Which sizes?": ["Small", "Large"]]
+    let events = try Recording(named: "question").eventsWhenTheEngineSends(
+      [.send("SCENARIO:question go")], answering: Answer.question(.answered(picks))
+    )
+
+    #expect(
+      events.afterStartUp.withoutTextStillStreaming == [
+        .statusChanged(.busy),
+        .statusChanged(.needsInput),
+        .questionAsked(
+          AgentQuestionRequest(id: "1fabe3f7-c380-4c7b-949c-ec38e0631fd2", questions: Self.questions)
+        ),
+        .statusChanged(.busy),
+        .replyText(AgentReplyText(id: "msg_fixture_12/0", text: "All done. ", isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+      ]
+    )
+  }
+
+  @Test func decliningAQuestionStopsTheTurn() throws {
+    let events = try Recording(named: "question-decline").eventsWhenTheEngineSends(
+      [.send("SCENARIO:question go")], answering: Answer.question(.declined)
+    )
+
+    #expect(events.suffix(3) == [.statusChanged(.busy), .turnEnded(.stopped), .statusChanged(.idle)])
+  }
+
+  @Test func anApprovedPlanLeavesPlanModeAndTheTurnFinishes() throws {
+    let events = try Recording(named: "plan").eventsWhenTheEngineSends(
+      [.send("SCENARIO:plan go")], answering: Answer.plan(.approved)
+    )
+
+    #expect(
+      events.afterStartUp.withoutTextStillStreaming == [
+        .statusChanged(.busy),
+        .toolStarted(AgentToolCall(id: "toolu_fixture_16", name: "Write", detail: "scenario-plan-go-sunny-robin.md")),
+        .toolEnded(callID: "toolu_fixture_16", succeeded: true),
+        .statusChanged(.needsInput),
+        .planProposed(AgentPlanProposal(id: "41be1c74-deab-43fc-a1db-6e283e683dbe", plan: Self.plan)),
+        .statusChanged(.busy),
+        .permissionModeChanged("default"),
+        .replyText(AgentReplyText(id: "msg_fixture_39/0", text: "All done. ", isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+      ]
+    )
+  }
+
+  @Test func rejectingAPlanWithANoteLetsClaudeCarryOn() throws {
+    let events = try Recording(named: "plan-reject").eventsWhenTheEngineSends(
+      [.send("SCENARIO:plan go")], answering: Answer.plan(.rejected(note: "Make the plan shorter."))
+    )
+
+    #expect(
+      events.withoutTextStillStreaming.suffix(4) == [
+        .statusChanged(.busy),
+        .replyText(AgentReplyText(id: "msg_fixture_43/0", text: "All done. ", isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+      ]
+    )
+  }
+
+  @Test func rejectingAPlanWithoutANoteStopsTheTurn() throws {
+    let events = try Recording(named: "plan-reject-stop").eventsWhenTheEngineSends(
+      [.send("SCENARIO:plan go"), .send("SCENARIO:text after the denial")], answering: Answer.plan(.rejected(note: nil))
+    )
+
+    #expect(events.count { $0 == .turnEnded(.stopped) } == 1)
+    #expect(events.suffix(2) == [.turnEnded(.completed), .statusChanged(.idle)])
+  }
+
+  @Test func stoppingMidReplyKeepsTheTextSoFarAndTheNextMessageStillRuns() throws {
+    let events = try Recording(named: "interrupt").eventsWhenTheEngineSends(
+      [.send("SCENARIO:slow please"), .stop, .send("SCENARIO:text after interrupt")]
+    )
+
+    #expect(
+      events.afterStartUp.withoutTextStillStreaming == [
+        .statusChanged(.busy),
+        .replyText(
+          AgentReplyText(id: "msg_fixture_21/0", text: String(repeating: "word ", count: 12), isComplete: true)
+        ),
+        .turnEnded(.stopped),
+        .statusChanged(.idle),
+        .statusChanged(.busy),
+        .replyText(AgentReplyText(id: "msg_fixture_22/0", text: Self.fakeReply, isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+      ]
+    )
+  }
+
+  @Test func aSubAgentsOwnWordsStayOutOfTheConversation() throws {
+    let events = try Recording(named: "agent").eventsWhenTheEngineSends([.send("SCENARIO:agent go")])
+
+    #expect(
+      events.afterStartUp.withoutTextStillStreaming == [
+        .statusChanged(.busy),
+        .toolStarted(AgentToolCall(id: "toolu_fixture_12", name: "Task", detail: "Sub job")),
+        .toolEnded(callID: "toolu_fixture_12", succeeded: true),
+        .replyText(AgentReplyText(id: "msg_fixture_24/0", text: "All done. ", isComplete: true)),
+        .turnEnded(.completed),
+        .replyText(AgentReplyText(id: "msg_fixture_26/0", text: "ok ", isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+      ]
+    )
+  }
+
+  @Test func anAPIErrorFailsTheTurnWithClaudeCodesMessage() throws {
+    let events = try Recording(named: "apierror").eventsWhenTheEngineSends([.send("SCENARIO:apierror go")])
+
+    #expect(
+      events.afterStartUp == [
+        .statusChanged(.busy),
+        .turnEnded(.failed(message: "API Error: 400 You have hit your usage limit (fake).")),
+        .statusChanged(.idle),
+      ]
+    )
+  }
+
+  @Test func settingsChangesAreReportedBackOnce() throws {
+    let events = try Recording(named: "settings").eventsWhenTheEngineSends([
+      .setModel("claude-haiku-5-5"),
+      .setEffort("low"),
+      .setPermissionMode("plan"),
+      .rename("Fix the widget"),
+      .send("SCENARIO:text one"),
+    ])
+
+    #expect(
+      events.withoutTextStillStreaming == [
+        .modelChanged("claude-opus-5-5"),
+        .effortChanged("medium"),
+        .effortChanged("low"),
+        .permissionModeChanged("plan"),
+        .renamed("Fix the widget"),
+        .modelChanged("claude-haiku-5-5"),
+        .statusChanged(.busy),
+        .replyText(AgentReplyText(id: "msg_fixture_28/0", text: Self.fakeReply, isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+      ]
+    )
+  }
+
+  @Test func aSessionStartedWithANameReportsIt() throws {
+    let events = try Recording(named: "named").eventsWhenTheEngineSends([.send("SCENARIO:named go")])
+
+    #expect(events.first == .renamed("Fix the login bug"))
+  }
+
+  @Test func twoMessagesSentTogetherEachGetTheirOwnTurn() throws {
+    let events = try Recording(named: "two-turns").eventsWhenTheEngineSends([
+      .send("SCENARIO:text first"), .send("SCENARIO:text queued second"),
+    ])
+
+    #expect(
+      events.afterStartUp.withoutTextStillStreaming == [
+        .statusChanged(.busy),
+        .replyText(AgentReplyText(id: "msg_fixture_29/0", text: Self.fakeReply, isComplete: true)),
+        .turnEnded(.completed),
+        .replyText(AgentReplyText(id: "msg_fixture_30/0", text: Self.fakeReply, isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+      ]
+    )
+  }
+}
+
+enum Answer {
+  static func permission(_ answer: AgentPermissionAnswer) -> (AgentSessionEvent) -> AgentSessionCommand? {
+    { event in
+      guard case .permissionRequested(let request) = event else { return nil }
+
+      return .answerPermission(requestID: request.id, answer)
+    }
+  }
+
+  static func question(_ answer: AgentQuestionAnswer) -> (AgentSessionEvent) -> AgentSessionCommand? {
+    { event in
+      guard case .questionAsked(let request) = event else { return nil }
+
+      return .answerQuestion(requestID: request.id, answer)
+    }
+  }
+
+  static func plan(_ answer: AgentPlanAnswer) -> (AgentSessionEvent) -> AgentSessionCommand? {
+    { event in
+      guard case .planProposed(let proposal) = event else { return nil }
+
+      return .answerPlan(requestID: proposal.id, answer)
+    }
+  }
+}
+
+extension AgentSessionEvent {
+  var isPermissionRequest: Bool {
+    if case .permissionRequested = self { true } else { false }
+  }
+
+  var isToolEvent: Bool {
+    switch self {
+    case .toolStarted, .toolEnded: true
+    default: false
+    }
+  }
+}

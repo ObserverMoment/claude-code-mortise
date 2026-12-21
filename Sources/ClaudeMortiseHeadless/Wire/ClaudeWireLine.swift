@@ -1,0 +1,47 @@
+nonisolated enum ClaudeWireLine {
+  static let initialize: WireJSON = ["subtype": "initialize"]
+  static let readSettings: WireJSON = ["subtype": "get_settings"]
+  static let interrupt: WireJSON = ["subtype": "interrupt"]
+
+  static func setModel(_ model: String) -> WireJSON {
+    ["subtype": "set_model", "model": .string(model)]
+  }
+
+  static func setEffort(_ effort: String) -> WireJSON {
+    ["subtype": "apply_flag_settings", "settings": ["effortLevel": .string(effort)]]
+  }
+
+  static func setPermissionMode(_ mode: String) -> WireJSON {
+    ["subtype": "set_permission_mode", "mode": .string(mode)]
+  }
+
+  static func rename(_ title: String) -> WireJSON {
+    ["subtype": "rename_session", "title": .string(title)]
+  }
+
+  static func request(id: String, _ request: WireJSON) -> String {
+    let message: WireJSON = ["type": "control_request", "request_id": .string(id), "request": request]
+
+    return message.encodedLine
+  }
+
+  static func answer(requestID: String, _ answer: WireJSON) -> String {
+    let message: WireJSON = [
+      "type": "control_response",
+      "response": ["subtype": "success", "request_id": .string(requestID), "response": answer],
+    ]
+
+    return message.encodedLine
+  }
+
+  static func userMessage(_ text: String) -> String {
+    let message: WireJSON = [
+      "type": "user",
+      "message": ["role": "user", "content": [["type": "text", "text": .string(text)]]],
+      "parent_tool_use_id": .null,
+      "session_id": "",
+    ]
+
+    return message.encodedLine
+  }
+}
