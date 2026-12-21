@@ -77,6 +77,7 @@ nonisolated enum HeadlessLaunch {
     command += argument("--model", launch.model)
     command += argument("--effort", launch.effort)
     command += argument("--permission-mode", launch.permissionMode)
+    command += launch.extraArguments
 
     return command
   }

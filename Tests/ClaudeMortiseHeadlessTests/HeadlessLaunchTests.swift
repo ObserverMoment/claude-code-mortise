@@ -45,6 +45,20 @@ struct HeadlessLaunchTests {
     #expect(HeadlessLaunch.claudeCommand(for: launch).last == "--resume=--verbose")
   }
 
+  @Test func extraArgumentsFollowTheEnginesOwnInTheOrderGiven() {
+    let launch = AgentSessionLaunch(
+      workingDirectory: Self.project,
+      permissionMode: "plan",
+      extraArguments: ["--append-system-prompt", "Report when done.", "--worktree", "fix-login"]
+    )
+
+    #expect(
+      HeadlessLaunch.claudeCommand(for: launch).suffix(6) == [
+        "--permission-mode", "plan", "--append-system-prompt", "Report when done.", "--worktree", "fix-login",
+      ]
+    )
+  }
+
   @Test func theAccountFolderIsSetAfterTheShellStartsUpAndExtrasCannotChangeIt() {
     let launch = AgentSessionLaunch(
       workingDirectory: Self.project,

@@ -399,6 +399,8 @@ await session.send(.message("Why does the widget flicker?"))
   time but no figure, so keep the last figure shown. Not every plan has a 5-hour window.
 - **Resuming** takes `.resumed(idOrName:)`, so a session can be picked up by its readable name.
 - **Accounts** are config folders. `configDirectory` picks one, and `nil` is the default `~/.claude`.
+- **Extra arguments**: `extraArguments` go to Claude Code after the engine's own, in the order given, for example
+  `["--append-system-prompt", rules]`. Do not repeat the engine's own (`-p`, the two formats, the permission prompt).
 - **Ending**: send `.endSession`, or stop reading `events` (cancel the task that reads them). The session does not
   outlive the app. `ended(.exited(status: 1))` is not a crash when the last turn was stopped or failed: Claude
   Code exits with 1 then.
