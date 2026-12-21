@@ -46,6 +46,24 @@ struct MortiseAppTests {
     #expect(environment["ZMX_DIR"] == "/tmp/zmx-test")
   }
 
+  @Test func aTabThatLoadsNoPluginStillFindsTheToolAndTheSocket() {
+    let app = MortiseApp(
+      name: "Notes", toolName: "notes",
+      bundleURL: URL(filePath: "/Applications/Notes.app", directoryHint: .isDirectory))
+
+    let environment = app.tabEnvironment(
+      socketPath: "/tmp/notes-501/pid-1", loadsPlugin: false,
+      inheriting: ["PATH": "/usr/bin", "ZMX_DIR": "/tmp/zmx-test"])
+
+    #expect(
+      environment == [
+        "PATH": "/Applications/Notes.app/Contents/Resources/bin:/usr/bin",
+        "NOTES_SOCKET_PATH": "/tmp/notes-501/pid-1",
+        "ZMX_DIR": "/tmp/zmx-test",
+      ]
+    )
+  }
+
   @Test func headlessSessionsLoadTheHeadlessPluginAndReachTheAppsSocket() {
     let app = MortiseApp(name: "Notes", toolName: "notes")
 

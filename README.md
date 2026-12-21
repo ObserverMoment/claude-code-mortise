@@ -262,6 +262,9 @@ Pass `environment` as the Ghostty surface's environment, and `launch.command` an
 command and command wrapper (the wrapper field comes from the command-wrapper patch). Only kill or clean up
 sessions that carry this app's prefix.
 
+A tab whose Claude Code sessions the app should not follow takes `tabEnvironment(socketPath:loadsPlugin: false)`:
+it still finds the tool and the socket, and Claude Code started in it loads no hooks.
+
 To show the tab with the package's own view instead of drawing Ghostty yourself, depend on
 `.external(name: "ClaudeMortiseTerminal")` in place of `GhosttyKit`. Once at launch, before any surface, hand it
 the app's Ghostty config file (or `nil` for Ghostty's defaults):
