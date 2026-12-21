@@ -51,8 +51,12 @@ final class HeadlessModel {
 
   @ObservationIgnored private var commands: AsyncStream<AgentSessionCommand>.Continuation?
 
+  var modelChoice: AgentModelChoice? {
+    models.first { $0.id == model || $0.resolvedID == model }
+  }
+
   var effortLevels: [String] {
-    models.first { $0.id == model }?.effortLevels ?? models.first?.effortLevels ?? []
+    modelChoice?.effortLevels ?? []
   }
 
   var fiveHourUsage: AgentUsageLimit? {
@@ -174,6 +178,7 @@ final class HeadlessModel {
       account = start.account
       models = start.models
       permissionMode = start.permissionMode ?? ""
+      commands?.yield(.readUsage)
     case .statusChanged(let status): self.status = status
     case .modelChanged(let model): self.model = model
     case .effortChanged(let effort): self.effort = effort
@@ -207,6 +212,8 @@ final class HeadlessModel {
   }
 
   private func turnEnded(_ outcome: AgentTurnOutcome) {
+    commands?.yield(.readUsage)
+
     switch outcome {
     case .completed: return
     case .stopped: entries.append(Entry(id: UUID().uuidString, kind: .turnEnd, text: "Stopped"))

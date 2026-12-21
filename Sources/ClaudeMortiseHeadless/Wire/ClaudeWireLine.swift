@@ -2,6 +2,7 @@ nonisolated enum ClaudeWireLine {
   static let initialize: WireJSON = ["subtype": "initialize"]
   static let readSettings: WireJSON = ["subtype": "get_settings"]
   static let interrupt: WireJSON = ["subtype": "interrupt"]
+  static let readUsage: WireJSON = ["subtype": "get_usage", "skip_behaviors": true]
 
   static func setModel(_ model: String) -> WireJSON {
     ["subtype": "set_model", "model": .string(model)]

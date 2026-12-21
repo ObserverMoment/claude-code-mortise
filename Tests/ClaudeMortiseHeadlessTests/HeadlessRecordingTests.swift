@@ -37,7 +37,10 @@ struct HeadlessRecordingTests {
     #expect(
       start.models.first
         == AgentModelChoice(
-          id: "default", name: "Default (recommended)", effortLevels: ["low", "medium", "high", "xhigh", "max"]
+          id: "default",
+          resolvedID: "claude-opus-5-5",
+          name: "Default (recommended)",
+          effortLevels: ["low", "medium", "high", "xhigh", "max"]
         )
     )
     #expect(start.commands.count == 44)
@@ -305,6 +308,19 @@ struct HeadlessRecordingTests {
     let events = try Recording(named: "named").eventsWhenTheEngineSends([.send("SCENARIO:named go")])
 
     #expect(events.first == .renamed("Fix the login bug"))
+  }
+
+  @Test func readingUsageWithNoPlanReportsNoLimits() throws {
+    let events = try Recording(named: "usage").eventsWhenTheEngineSends([.send("SCENARIO:text one"), .readUsage])
+
+    #expect(
+      events.afterStartUp.withoutTextStillStreaming == [
+        .statusChanged(.busy),
+        .replyText(AgentReplyText(id: "msg_fixture_01/0", text: Self.fakeReply, isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+      ]
+    )
   }
 
   @Test func twoMessagesSentTogetherEachGetTheirOwnTurn() throws {

@@ -52,11 +52,13 @@ public nonisolated struct AgentAccount: Equatable, Sendable {
 
 public nonisolated struct AgentModelChoice: Equatable, Sendable, Identifiable {
   public var id: String
+  public var resolvedID: String?
   public var name: String
   public var effortLevels: [String]
 
-  public init(id: String, name: String, effortLevels: [String]) {
+  public init(id: String, resolvedID: String? = nil, name: String, effortLevels: [String]) {
     self.id = id
+    self.resolvedID = resolvedID
     self.name = name
     self.effortLevels = effortLevels
   }
@@ -170,12 +172,12 @@ public nonisolated enum AgentTurnOutcome: Equatable, Sendable {
 
 public nonisolated struct AgentUsageLimit: Equatable, Sendable {
   public var window: String
-  public var utilization: Double?
+  public var percentUsed: Double?
   public var resetsAt: Date?
 
-  public init(window: String, utilization: Double? = nil, resetsAt: Date? = nil) {
+  public init(window: String, percentUsed: Double? = nil, resetsAt: Date? = nil) {
     self.window = window
-    self.utilization = utilization
+    self.percentUsed = percentUsed
     self.resetsAt = resetsAt
   }
 }

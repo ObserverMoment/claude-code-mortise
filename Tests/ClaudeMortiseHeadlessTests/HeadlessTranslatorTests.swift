@@ -82,11 +82,13 @@ struct HeadlessTranslatorTests {
     #expect(translator.events(for: .turnOpened(model: "claude-opus-5")) == [.modelChanged("claude-opus-5")])
   }
 
-  @Test func aUsageLimitIsPassedOn() {
+  @Test func eachUsageLimitIsPassedOn() {
     var translator = HeadlessTranslator()
-    let limit = AgentUsageLimit(window: "five_hour", utilization: 0.42)
+    let limits = [
+      AgentUsageLimit(window: "five_hour", percentUsed: 23.4), AgentUsageLimit(window: "seven_day", percentUsed: 41),
+    ]
 
-    #expect(translator.events(for: .usageLimit(limit)) == [.usageChanged(limit)])
+    #expect(translator.events(for: .usageLimits(limits)) == limits.map(AgentSessionEvent.usageChanged))
   }
 
   @Test func textThatNeverStreamedStillGetsItsOwnID() {

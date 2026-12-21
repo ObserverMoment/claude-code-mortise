@@ -41,6 +41,8 @@ nonisolated extension HeadlessTranslator {
       [request(ClaudeWireLine.setPermissionMode(mode))]
     case .rename(let title):
       [request(ClaudeWireLine.rename(title))]
+    case .readUsage:
+      [request(ClaudeWireLine.readUsage)]
     case .end:
       []
     }
@@ -132,8 +134,8 @@ nonisolated extension HeadlessTranslator {
     case .turnResult(let result):
       forgetTurn()
       return [.turnEnded(Self.outcome(of: result))]
-    case .usageLimit(let limit):
-      return [.usageChanged(limit)]
+    case .usageLimits(let limits):
+      return limits.map(AgentSessionEvent.usageChanged)
     }
   }
 
@@ -244,6 +246,7 @@ nonisolated extension HeadlessTranslator {
 
     return AgentModelChoice(
       id: id,
+      resolvedID: model["resolvedModel"]?.string,
       name: model["displayName"]?.string ?? id,
       effortLevels: (model["supportedEffortLevels"]?.array ?? []).compactMap(\.string)
     )

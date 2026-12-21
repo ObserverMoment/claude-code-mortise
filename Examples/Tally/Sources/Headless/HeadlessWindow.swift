@@ -121,8 +121,8 @@ struct HeadlessSessionBar: View {
 
         effortPicker
 
-        if let utilization = model.fiveHourUsage?.utilization {
-          LabeledContent("5-hour", value: utilization.formatted())
+        if let percentUsed = model.fiveHourUsage?.percentUsed {
+          LabeledContent("5-hour", value: (percentUsed / 100).formatted(.percent.precision(.fractionLength(1))))
             .monospacedDigit()
         }
 
@@ -141,8 +141,10 @@ struct HeadlessSessionBar: View {
   }
 
   private var modelPicker: some View {
-    Picker("Model", selection: Binding(get: { model.model }, set: { model.choose(model: $0) })) {
-      if !model.models.contains(where: { $0.id == model.model }) {
+    Picker(
+      "Model", selection: Binding(get: { model.modelChoice?.id ?? model.model }, set: { model.choose(model: $0) })
+    ) {
+      if model.modelChoice == nil {
         Text(model.model).tag(model.model)
       }
 

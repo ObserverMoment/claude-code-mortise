@@ -8,6 +8,7 @@ public nonisolated enum AgentSessionCommand: Equatable, Sendable {
   case setEffort(String)
   case setPermissionMode(String)
   case rename(String)
+  case readUsage
   case end
 }
 

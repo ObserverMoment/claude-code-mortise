@@ -372,11 +372,16 @@ await session.send(.send("Why does the widget flicker?"))
   took the ask back, for example after `stop`.
 - **Text** arrives as `replyText` with the text so far. The same id repeats until `isComplete`.
 - **Settings** change mid-session with `setModel`, `setEffort`, `setPermissionMode` and `rename`, and each comes
-  back as an event. None is saved as the account's default.
+  back as an event. None is saved as the account's default. `modelChanged` carries the full model id, which is
+  an `AgentModelChoice`'s `resolvedID`; its `id` is the short name `setModel` takes.
+- **Usage**: send `readUsage` and each plan window that has a figure comes back as `usageChanged`, with
+  `percentUsed` from 0 to 100. Claude Code also sends `usageChanged` by itself, with the window and reset time
+  but no figure.
 - **Resuming** takes `.resumed(idOrName:)`, so a session can be picked up by its readable name.
 - **Accounts** are config folders. `configDirectory` picks one, and `nil` is the default `~/.claude`.
 - **Ending**: send `.end`, or stop reading `events` (cancel the task that reads them). The session does not
-  outlive the app.
+  outlive the app. `ended(.exited(status: 1))` is not a crash when the last turn was stopped or failed: Claude
+  Code exits with 1 then.
 
 The session starts through the user's login shell, so Claude Code's tools see the same `PATH` as a terminal.
 `Examples/Tally` has a Headless window (Window menu) that runs one session with every ask as a card.

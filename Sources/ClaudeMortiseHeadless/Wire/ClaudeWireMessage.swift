@@ -46,7 +46,7 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   case assistant(Assistant)
   case toolResults([ToolResult])
   case turnResult(TurnResult)
-  case usageLimit(AgentUsageLimit)
+  case usageLimits([AgentUsageLimit])
 }
 
 nonisolated extension ClaudeWireMessage {
@@ -54,7 +54,7 @@ nonisolated extension ClaudeWireMessage {
     guard let json = WireJSON.parse(line: line), let type = json["type"]?.string else { return nil }
 
     switch type {
-    case "control_response": return json["response"]?["response"].map(ClaudeWireMessage.reply)
+    case "control_response": return json["response"]?["response"].map(controlReply)
     case "control_request": return ask(in: json)
     case "control_cancel_request": return json["request_id"]?.string.map(ClaudeWireMessage.askWithdrawn)
     case "system": return systemMessage(in: json)
@@ -62,7 +62,7 @@ nonisolated extension ClaudeWireMessage {
     case "assistant": return assistant(in: json)
     case "user": return toolResults(in: json)
     case "result": return turnResult(in: json)
-    case "rate_limit_event": return usageLimit(in: json)
+    case "rate_limit_event": return usageLimitReached(in: json)
     default: return nil
     }
   }
@@ -157,15 +157,33 @@ nonisolated extension ClaudeWireMessage {
     )
   }
 
-  private static func usageLimit(in json: WireJSON) -> ClaudeWireMessage? {
+  private static func controlReply(_ reply: WireJSON) -> ClaudeWireMessage {
+    guard reply["rate_limits_available"] != nil else { return .reply(reply) }
+
+    return .usageLimits(usageLimits(in: reply["rate_limits"]?.members ?? [:]))
+  }
+
+  private static func usageLimits(in windows: [String: WireJSON]) -> [AgentUsageLimit] {
+    windows.sorted { $0.key < $1.key }.compactMap { window, limit in
+      guard let percentUsed = limit["utilization_precise"]?.number ?? limit["utilization"]?.number else { return nil }
+
+      return AgentUsageLimit(
+        window: window,
+        percentUsed: percentUsed,
+        resetsAt: limit["resets_at"]?.string.flatMap(date(fromISO8601:))
+      )
+    }
+  }
+
+  private static func date(fromISO8601 text: String) -> Date? {
+    try? Date(text.replacing(/\.\d+/, with: ""), strategy: .iso8601)
+  }
+
+  private static func usageLimitReached(in json: WireJSON) -> ClaudeWireMessage? {
     guard let limit = json["rate_limit_info"], let window = limit["rateLimitType"]?.string else { return nil }
 
-    return .usageLimit(
-      AgentUsageLimit(
-        window: window,
-        utilization: limit["utilization"]?.number,
-        resetsAt: limit["resetsAt"]?.number.map(Date.init(timeIntervalSince1970:))
-      )
-    )
+    return .usageLimits([
+      AgentUsageLimit(window: window, resetsAt: limit["resetsAt"]?.number.map(Date.init(timeIntervalSince1970:)))
+    ])
   }
 }
