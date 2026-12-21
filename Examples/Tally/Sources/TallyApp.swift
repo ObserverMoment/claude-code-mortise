@@ -19,5 +19,9 @@ struct TallyApp: App {
         model.stop()
       }
     }
+
+    Window("Headless", id: "headless") {
+      HeadlessWindow()
+    }
   }
 }

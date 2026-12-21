@@ -12,6 +12,7 @@ let package = Package(
     .library(name: "ClaudeMortiseTool", targets: ["ClaudeMortiseTool"]),
     .library(name: "GhosttyKit", targets: ["GhosttyKit", "GhosttyKitLinking"]),
     .library(name: "ClaudeMortiseTerminal", targets: ["ClaudeMortiseTerminal"]),
+    .library(name: "ClaudeMortiseHeadless", targets: ["ClaudeMortiseHeadless"]),
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
@@ -45,6 +46,13 @@ let package = Package(
       swiftSettings: [.defaultIsolation(MainActor.self)]
     ),
     .target(
+      name: "ClaudeMortiseHeadless",
+      dependencies: [
+        "ClaudeMortise",
+        .product(name: "Dependencies", package: "swift-dependencies"),
+      ]
+    ),
+    .target(
       name: "GhosttyKitLinking",
       linkerSettings: [.linkedFramework("Carbon"), .linkedLibrary("c++")]
     ),
@@ -59,5 +67,10 @@ let package = Package(
       dependencies: ["ClaudeMortise", .product(name: "Clocks", package: "swift-clocks")]
     ),
     .testTarget(name: "ClaudeMortiseToolTests", dependencies: ["ClaudeMortiseTool"]),
+    .testTarget(
+      name: "ClaudeMortiseHeadlessTests",
+      dependencies: ["ClaudeMortiseHeadless"],
+      resources: [.copy("Fixtures")]
+    ),
   ]
 )

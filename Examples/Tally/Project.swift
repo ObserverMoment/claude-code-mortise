@@ -24,6 +24,7 @@ let project = Project(
       ],
       dependencies: [
         .external(name: "ClaudeMortise"),
+        .external(name: "ClaudeMortiseHeadless"),
         .external(name: "ClaudeMortiseTool"),
         .external(name: "GhosttyKit"),
       ],

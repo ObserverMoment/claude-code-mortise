@@ -117,6 +117,7 @@ run (macOS caps a socket path at 104 bytes), tabs fall back to a plain shell wit
 | `ClaudeMortiseTool` | The command kit: `--json`, `--dry-run`, `--confirm`, `ToolFailure`, `AppSocket`, the `user-view` and `show` commands, the skill builder |
 | `GhosttyKit` | The prebuilt, patched Ghostty framework, downloaded from this repository's releases |
 | `ClaudeMortiseTerminal` | One Ghostty terminal as a SwiftUI view, with a scroll bar over its history: `TerminalSurface`, `TerminalSurfaceView`, `TerminalLaunch` |
+| `ClaudeMortiseHeadless` | Claude Code with no terminal: `HeadlessSessionClient` starts a session that speaks the core's `AgentSession` events and commands. Links no Ghostty |
 
 ## Adopting it in an app
 
@@ -339,6 +340,57 @@ At each launch:
 
 Sessions from before the change keep running in the background until the Mac restarts.
 
+## Sessions with no terminal
+
+An app that draws its own conversation can run Claude Code headless: no Ghostty, no zmx, no hooks. Each session
+is one `claude -p` process that swaps a line of JSON per message. The app gets an `AgentSession` from the core:
+a stream of `AgentSessionEvent` to read and one function that takes an `AgentSessionCommand`.
+
+```swift
+@Dependency(\.headlessSessionClient) var sessions
+
+let session = sessions.start(
+  AgentSessionLaunch(
+    workingDirectory: repository,
+    configDirectory: accountFolder,
+    name: "Fix the widget",
+    model: "claude-haiku-5-5"
+  )
+)
+
+Task {
+  for await event in session.events {
+    show(event)
+  }
+}
+
+await session.send(.message("Why does the widget flicker?"))
+```
+
+- **Start**: `started` carries the account, the models and commands on offer and the permission mode.
+- **Turns**: `statusChanged` says busy, needs input or idle. `toolStarted` and `toolEnded` bracket each tool
+  call, and `turnEnded` says completed, stopped or failed.
+- **Asks** arrive as `permissionRequested`, `questionAsked` and `planProposed`, each with a request id. Answer
+  with `answerPermission`, `answerQuestion` or `answerPlan` and that id. `requestWithdrawn` means Claude Code
+  took the ask back, for example after `stopTurn`. A permission request shows the whole command or path, and
+  every rule that `allowAlways` would save. `deny`, `declined` and `rejected` stop the turn; `revise(note:)`
+  lets Claude carry on with the note.
+- **Text** arrives as `replyText` with the text so far. The same id repeats until `isComplete`.
+- **Settings** change mid-session with `setModel`, `setEffort`, `setPermissionMode` and `rename`, and each comes
+  back as an event. None is saved as the account's default. `modelChanged` carries the full model id, which is
+  an `AgentModelChoice`'s `resolvedID`; its `id` is the short name `setModel` takes.
+- **Usage**: send `readUsage` and each plan window that has a figure comes back as `usageChanged`, with
+  `percentUsed` from 0 to 100. The session also reports `usageChanged` by itself, with the window and reset
+  time but no figure, so keep the last figure shown. Not every plan has a 5-hour window.
+- **Resuming** takes `.resumed(idOrName:)`, so a session can be picked up by its readable name.
+- **Accounts** are config folders. `configDirectory` picks one, and `nil` is the default `~/.claude`.
+- **Ending**: send `.endSession`, or stop reading `events` (cancel the task that reads them). The session does not
+  outlive the app. `ended(.exited(status: 1))` is not a crash when the last turn was stopped or failed: Claude
+  Code exits with 1 then.
+
+The session starts through the user's login shell, so Claude Code's tools see the same `PATH` as a terminal.
+`Examples/Tally` has a Headless window (Window menu) that runs one session with every ask as a card.
+
 ## Writing commands
 
 - The root command is a `ParsableCommand` with subcommands. Each command is a plain struct; mark the helper types
@@ -369,5 +421,7 @@ Publish the framework as a new release, then set `ghosttyKitRelease` and `ghostt
 gh release create ghostty-1.4.0-mortise.3 dist/GhosttyKit.xcframework.zip
 ```
 
-Run the tests with `swift test`. `ClaudeMortiseTerminal` has no test target here, because `swift test` cannot link
+Run the tests with `swift test`. The headless tests replay messages recorded from Claude Code 2.1.353 driven by
+a fake model (`Tests/ClaudeMortiseHeadlessTests/Fixtures`), and check that each line the engine sends is the
+line that release accepted. `ClaudeMortiseTerminal` has no test target here, because `swift test` cannot link
 the GhosttyKit framework; its tests run in Cmdr (`Modules/Features/Environments/Tests/GhosttyTerminalTests.swift`).

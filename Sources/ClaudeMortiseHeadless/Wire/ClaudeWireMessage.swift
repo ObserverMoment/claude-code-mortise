@@ -1,0 +1,261 @@
+import ClaudeMortise
+import Foundation
+
+nonisolated private let wireLogger = MortiseLogger("HeadlessWire")
+
+nonisolated enum ClaudeWireMessage: Equatable, Sendable {
+  struct Ask: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+      case permission
+      case question
+      case plan
+    }
+
+    var requestID: String
+    var toolName: String
+    var toolCallID: String?
+    var input: WireJSON
+    var suggestions: [WireJSON]
+
+    var kind: Kind {
+      switch toolName {
+      case AgentPresenceOSC.questionToolName: .question
+      case AgentPresenceOSC.planToolName: .plan
+      default: .permission
+      }
+    }
+
+    var suggestionsThatAlwaysAllow: [WireJSON] {
+      suggestions.filter { $0["type"]?.string == "addRules" && $0["behavior"]?.string == "allow" }
+    }
+  }
+
+  enum ContentBlock: Equatable, Sendable {
+    case text(String)
+    case toolUse(id: String, name: String, input: WireJSON)
+  }
+
+  struct Assistant: Equatable, Sendable {
+    var messageID: String
+    var blocks: [ContentBlock]
+    var subagentID: String?
+    var isAPIError: Bool
+  }
+
+  struct ToolResult: Equatable, Sendable {
+    var callID: String
+    var isError: Bool
+  }
+
+  struct TurnResult: Equatable, Sendable {
+    var isError: Bool
+    var terminalReason: String?
+    var text: String?
+  }
+
+  case sessionStarted(AgentSessionStart)
+  case settingsApplied(model: String?, effort: String?)
+  case modelSet(String)
+  case ask(Ask)
+  case askWithdrawn(requestID: String)
+  case unsupportedRequest(requestID: String)
+  case sessionState(String)
+  case permissionMode(String)
+  case title(String)
+  case turnOpened(model: String)
+  case textDelta(messageID: String, blockIndex: Int, text: String)
+  case assistant(Assistant)
+  case toolResults([ToolResult])
+  case turnResult(TurnResult)
+  case usageLimits([AgentUsageLimit])
+}
+
+nonisolated extension ClaudeWireMessage {
+  static func parse(line: String) -> ClaudeWireMessage? {
+    guard let json = WireJSON.parse(line: line), let type = json["type"]?.string else { return nil }
+
+    switch type {
+    case "control_response": return json["response"]?["response"].flatMap(controlReply)
+    case "control_request": return ask(in: json)
+    case "control_cancel_request": return json["request_id"]?.string.map(ClaudeWireMessage.askWithdrawn)
+    case "system": return systemMessage(in: json)
+    case "stream_event": return textDelta(in: json)
+    case "assistant": return assistant(in: json)
+    case "user": return toolResults(in: json)
+    case "result": return turnResult(in: json)
+    case "rate_limit_event": return usageWindowNotice(in: json)
+    default: return nil
+    }
+  }
+
+  private static func ask(in json: WireJSON) -> ClaudeWireMessage? {
+    guard let requestID = json["request_id"]?.string, let request = json["request"] else { return nil }
+
+    guard request["subtype"]?.string == "can_use_tool", let toolName = request["tool_name"]?.string else {
+      wireLogger.warning("Claude Code sent a request this engine refuses: \(request["subtype"]?.string ?? "")")
+      return .unsupportedRequest(requestID: requestID)
+    }
+
+    return .ask(
+      Ask(
+        requestID: requestID,
+        toolName: toolName,
+        toolCallID: request["tool_use_id"]?.string,
+        input: request["input"] ?? [:],
+        suggestions: request["permission_suggestions"]?.array ?? []
+      )
+    )
+  }
+
+  private static func systemMessage(in json: WireJSON) -> ClaudeWireMessage? {
+    switch json["subtype"]?.string {
+    case "init": json["model"]?.string.map(ClaudeWireMessage.turnOpened)
+    case "session_state_changed": json["state"]?.string.map(ClaudeWireMessage.sessionState)
+    case "status": json["permissionMode"]?.string.map(ClaudeWireMessage.permissionMode)
+    case "session_title_changed": json["title"]?.string.map(ClaudeWireMessage.title)
+    default: nil
+    }
+  }
+
+  private static func textDelta(in json: WireJSON) -> ClaudeWireMessage? {
+    guard json["parent_tool_use_id"]?.string == nil,
+      let event = json["event"],
+      event["type"]?.string == "content_block_delta",
+      event["delta"]?["type"]?.string == "text_delta",
+      let messageID = json["api_message_id"]?.string,
+      let blockIndex = event["index"]?.number.flatMap(Int.init(exactly:)),
+      let text = event["delta"]?["text"]?.string
+    else { return nil }
+
+    return .textDelta(messageID: messageID, blockIndex: blockIndex, text: text)
+  }
+
+  private static func assistant(in json: WireJSON) -> ClaudeWireMessage? {
+    guard let message = json["message"], let messageID = message["id"]?.string else { return nil }
+
+    return .assistant(
+      Assistant(
+        messageID: messageID,
+        blocks: (message["content"]?.array ?? []).compactMap(contentBlock),
+        subagentID: json["agent_id"]?.string,
+        isAPIError: json["is_api_error_message"]?.bool == true
+      )
+    )
+  }
+
+  private static func contentBlock(_ block: WireJSON) -> ContentBlock? {
+    switch block["type"]?.string {
+    case "text":
+      return block["text"]?.string.map(ContentBlock.text)
+    case "tool_use":
+      guard let id = block["id"]?.string, let name = block["name"]?.string else { return nil }
+
+      return .toolUse(id: id, name: name, input: block["input"] ?? [:])
+    default:
+      return nil
+    }
+  }
+
+  private static func toolResults(in json: WireJSON) -> ClaudeWireMessage? {
+    let results = (json["message"]?["content"]?.array ?? []).compactMap { block -> ToolResult? in
+      guard block["type"]?.string == "tool_result", let callID = block["tool_use_id"]?.string else { return nil }
+
+      return ToolResult(callID: callID, isError: block["is_error"]?.bool == true)
+    }
+
+    return results.isEmpty ? nil : .toolResults(results)
+  }
+
+  private static func turnResult(in json: WireJSON) -> ClaudeWireMessage {
+    .turnResult(
+      TurnResult(
+        isError: json["is_error"]?.bool == true,
+        terminalReason: json["terminal_reason"]?.string,
+        text: json["result"]?.string ?? errorText(in: json)
+      )
+    )
+  }
+
+  private static let diagnosticErrorPrefix = "[ede_diagnostic]"
+
+  private static func errorText(in result: WireJSON) -> String? {
+    let errors = (result["errors"]?.array ?? []).compactMap(\.string)
+      .filter { !$0.hasPrefix(diagnosticErrorPrefix) }
+
+    return errors.isEmpty ? result["subtype"]?.string : errors.joined(separator: "\n")
+  }
+
+  private static func controlReply(_ reply: WireJSON) -> ClaudeWireMessage? {
+    if reply["commands"] != nil {
+      return .sessionStarted(sessionStart(in: reply))
+    }
+
+    if reply["rate_limits_available"] != nil {
+      return .usageLimits(usageLimits(in: reply["rate_limits"]?.members ?? [:]))
+    }
+
+    if let applied = reply["applied"] {
+      return .settingsApplied(model: applied["model"]?.string, effort: applied["effort"]?.string)
+    }
+
+    return reply["model"]?.string.map(ClaudeWireMessage.modelSet)
+  }
+
+  private static func sessionStart(in reply: WireJSON) -> AgentSessionStart {
+    AgentSessionStart(
+      permissionMode: reply["current_permission_mode"]?.string,
+      account: AgentAccount(
+        email: reply["account"]?["email"]?.string,
+        organization: reply["account"]?["organization"]?.string,
+        plan: reply["account"]?["subscriptionType"]?.string
+      ),
+      models: (reply["models"]?.array ?? []).compactMap(modelChoice),
+      commands: (reply["commands"]?.array ?? []).compactMap(commandChoice)
+    )
+  }
+
+  private static func modelChoice(_ model: WireJSON) -> AgentModelChoice? {
+    guard let id = model["value"]?.string else { return nil }
+
+    return AgentModelChoice(
+      id: id,
+      resolvedID: model["resolvedModel"]?.string,
+      name: model["displayName"]?.string ?? id,
+      effortLevels: (model["supportedEffortLevels"]?.array ?? []).compactMap(\.string)
+    )
+  }
+
+  private static func commandChoice(_ command: WireJSON) -> AgentCommandChoice? {
+    guard let name = command["name"]?.string else { return nil }
+
+    return AgentCommandChoice(
+      name: name,
+      summary: command["description"]?.string ?? "",
+      argumentHint: command["argumentHint"]?.string
+    )
+  }
+
+  private static func usageLimits(in windows: [String: WireJSON]) -> [AgentUsageLimit] {
+    windows.sorted { $0.key < $1.key }.compactMap { window, limit in
+      guard let percentUsed = limit["utilization_precise"]?.number ?? limit["utilization"]?.number else { return nil }
+
+      return AgentUsageLimit(
+        window: window,
+        percentUsed: percentUsed,
+        resetsAt: limit["resets_at"]?.string.flatMap(date(fromISO8601:))
+      )
+    }
+  }
+
+  private static func date(fromISO8601 text: String) -> Date? {
+    try? Date(text.replacing(/\.\d+/, with: ""), strategy: .iso8601)
+  }
+
+  private static func usageWindowNotice(in json: WireJSON) -> ClaudeWireMessage? {
+    guard let limit = json["rate_limit_info"], let window = limit["rateLimitType"]?.string else { return nil }
+
+    return .usageLimits([
+      AgentUsageLimit(window: window, resetsAt: limit["resetsAt"]?.number.map(Date.init(timeIntervalSince1970:)))
+    ])
+  }
+}

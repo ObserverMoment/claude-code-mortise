@@ -18,6 +18,10 @@ nonisolated extension AgentPresenceOSC {
 
   static let permissionDetailKeys = ["command", "file_path", "notebook_path", "url", "pattern", "query", "skill"]
 
+  public static func permissionDetail(in input: [String: String]) -> String? {
+    permissionDetailKeys.lazy.compactMap { input[$0] }.first { !$0.isEmpty }
+  }
+
   public static func toolDetail(in input: [String: String]) -> String? {
     for key in toolDetailKeys {
       guard let value = input[key], !value.isEmpty else { continue }
