@@ -8,10 +8,13 @@ nonisolated struct LineProcessLaunch: Equatable, Sendable {
   var arguments: [String]
   var environment: [String: String]
   var workingDirectory: URL
+  var keptIn: KeptSessionFolder?
 }
 
 nonisolated enum LineProcessOutput: Equatable, Sendable {
   case line(String)
+  case lineReadBefore(String)
+  case caughtUp
   case exited(status: Int32)
 }
 
@@ -20,6 +23,9 @@ nonisolated struct LineProcess: Sendable {
   var write: @Sendable (String) -> Void
   var closeInput: @Sendable () -> Void
   var terminate: @Sendable () -> Void
+  var joinedARunningProcess = false
+  var noteAnsweredAsk: @Sendable (String) -> Void = { _ in }
+  var answeredAskIDs: @Sendable () -> [String] = { [] }
 }
 
 nonisolated struct LineProcessClient: Sendable {
@@ -28,6 +34,14 @@ nonisolated struct LineProcessClient: Sendable {
 
 extension LineProcessClient {
   nonisolated static let live = LineProcessClient { launch in
+    if let folder = launch.keptIn {
+      try KeptLineProcess.startOrJoin(launch, in: folder)
+    } else {
+      try startOnPipes(launch)
+    }
+  }
+
+  private nonisolated static func startOnPipes(_ launch: LineProcessLaunch) throws -> LineProcess {
     let process = Process()
     process.executableURL = launch.executable
     process.arguments = launch.arguments
@@ -139,7 +153,7 @@ extension LineProcessClient {
     }
   }
 
-  private static func text(of line: Data) -> String? {
+  static func text(of line: Data) -> String? {
     guard !line.isEmpty else { return nil }
 
     guard let text = String(bytes: line, encoding: .utf8) else {

@@ -59,6 +59,27 @@ struct HeadlessLaunchTests {
     )
   }
 
+  @Test func aSessionWithAFolderStartsThroughTheLauncherThatKeepsItRunning() {
+    let folder = KeptSessionFolder(url: URL(filePath: "/tmp/sessions/one"))
+    let launch = AgentSessionLaunch(
+      workingDirectory: Self.project, conversation: .new(id: Self.sessionID), sessionFolder: folder.url
+    )
+
+    let process = HeadlessLaunch.process(for: launch, inheritedEnvironment: [:])
+
+    #expect(process.keptIn == folder)
+    #expect(
+      process.arguments.suffix(8 + HeadlessLaunch.claudeThatSwapsJSONLines.count)
+        == folder.launcherArguments() + HeadlessLaunch.claudeCommand(for: launch)
+    )
+  }
+
+  @Test func aSessionWithNoFolderEndsWithItsApp() {
+    let launch = AgentSessionLaunch(workingDirectory: Self.project)
+
+    #expect(HeadlessLaunch.process(for: launch, inheritedEnvironment: [:]).keptIn == nil)
+  }
+
   @Test func theAccountFolderIsSetAfterTheShellStartsUpAndExtrasCannotChangeIt() {
     let launch = AgentSessionLaunch(
       workingDirectory: Self.project,

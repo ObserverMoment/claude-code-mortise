@@ -11,6 +11,7 @@ struct HeadlessSessionTests {
     var written: AsyncStream<String>
     var terminated: AsyncStream<Void>
     var launched: AsyncStream<LineProcessLaunch>
+    var notedAsAnswered: AsyncStream<String>
   }
 
   static let launch = AgentSessionLaunch(workingDirectory: URL(filePath: "/tmp/project"), model: "claude-haiku-5-5")
@@ -20,11 +21,17 @@ struct HeadlessSessionTests {
   static let running = #"{"type":"system","subtype":"session_state_changed","state":"running"}"#
   static let completedTurn = #"{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed"}"#
 
-  static func harness() -> Harness {
+  static func ask(_ requestID: String) -> String {
+    #"{"type":"control_request","request_id":"\#(requestID)","request":"#
+      + #"{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"toolu_\#(requestID)","input":{"command":"ls"}}}"#
+  }
+
+  static func harness(joiningARunningProcess joins: Bool = false, answeredAskIDs: [String] = []) -> Harness {
     let (output, claudeSays) = AsyncStream<LineProcessOutput>.makeStream()
     let (written, writes) = AsyncStream<String>.makeStream()
     let (terminated, terminations) = AsyncStream<Void>.makeStream()
     let (launched, launches) = AsyncStream<LineProcessLaunch>.makeStream()
+    let (notedAsAnswered, notes) = AsyncStream<String>.makeStream()
 
     let processes = LineProcessClient { launch in
       launches.yield(launch)
@@ -33,7 +40,10 @@ struct HeadlessSessionTests {
         output: output,
         write: { writes.yield($0) },
         closeInput: { writes.finish() },
-        terminate: { terminations.yield() }
+        terminate: { terminations.yield() },
+        joinedARunningProcess: joins,
+        noteAnsweredAsk: { notes.yield($0) },
+        answeredAskIDs: { answeredAskIDs }
       )
     }
 
@@ -44,7 +54,8 @@ struct HeadlessSessionTests {
       claudeSays: claudeSays,
       written: written,
       terminated: terminated,
-      launched: launched
+      launched: launched,
+      notedAsAnswered: notedAsAnswered
     )
   }
 
@@ -127,6 +138,44 @@ struct HeadlessSessionTests {
     listening.cancel()
 
     await terminated.next()
+  }
+
+  @Test func joiningARunningSessionAsksClaudeNothingAndReportsWhereItStands() async {
+    let harness = Self.harness(joiningARunningProcess: true, answeredAskIDs: ["ask-1"])
+    var written = harness.written.makeAsyncIterator()
+    var events = harness.session.events.makeAsyncIterator()
+
+    harness.claudeSays.yield(.lineReadBefore(Self.running))
+    harness.claudeSays.yield(.lineReadBefore(Self.ask("ask-1")))
+    harness.claudeSays.yield(.lineReadBefore(Self.ask("ask-2")))
+    harness.claudeSays.yield(.lineReadBefore(Self.completedTurn))
+    harness.claudeSays.yield(.caughtUp)
+    harness.claudeSays.yield(.line(Self.completedTurn))
+
+    #expect(await events.next() == .statusChanged(.busy))
+    guard case .permissionRequested(let stillOpen) = await events.next() else {
+      Issue.record("The ask nobody answered was not reported.")
+      return
+    }
+    #expect(stillOpen.id == "ask-2")
+    #expect(await events.next() == .turnEnded(.completed))
+
+    await harness.session.send(.message("Hello"))
+    #expect(await written.next() == ClaudeWireLine.userMessage("Hello", images: [], id: Self.messageID))
+  }
+
+  @Test func anAnswerIsNotedSoAnAppThatJoinsLaterDoesNotAskAgain() async {
+    let harness = Self.harness()
+    var events = harness.session.events.makeAsyncIterator()
+    var notedAsAnswered = harness.notedAsAnswered.makeAsyncIterator()
+
+    harness.claudeSays.yield(.line(Self.ask("ask-1")))
+    _ = await events.next()
+
+    await harness.session.send(.answerPermission(requestID: "ask-unknown", .allowOnce))
+    await harness.session.send(.answerPermission(requestID: "ask-1", .allowOnce))
+
+    #expect(await notedAsAnswered.next() == "ask-1")
   }
 
   @Test func aProcessThatCannotStartEndsTheSessionWithTheReason() async {

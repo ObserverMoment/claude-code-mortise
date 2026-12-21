@@ -401,9 +401,19 @@ await session.send(.message("Why does the widget flicker?"))
 - **Accounts** are config folders. `configDirectory` picks one, and `nil` is the default `~/.claude`.
 - **Extra arguments**: `extraArguments` go to Claude Code after the engine's own, in the order given, for example
   `["--append-system-prompt", rules]`. Do not repeat the engine's own (`-p`, the two formats, the permission prompt).
-- **Ending**: send `.endSession`, or stop reading `events` (cancel the task that reads them). The session does not
-  outlive the app. `ended(.exited(status: 1))` is not a crash when the last turn was stopped or failed: Claude
-  Code exits with 1 then.
+- **Ending**: send `.endSession`, or stop reading `events` (cancel the task that reads them). With no
+  `sessionFolder` the session does not outlive the app. `ended(.exited(status: 1))` is not a crash when the last
+  turn was stopped or failed: Claude Code exits with 1 then.
+- **Outliving the app**: give the launch a `sessionFolder`, one folder per session, and Claude Code keeps working
+  when the app quits or crashes. It reads its input from a named pipe in the folder and appends its output to a log
+  there. Start the same launch again and the session is joined, not restarted: the app first hears where the
+  session stands (`started`, the model, effort and permission mode, the status, sub-agents still running, requests
+  still unanswered) and then everything Claude Code wrote after the last line an app read. Ask
+  `findsRunningSession(folder)` before starting to learn whether there is one to join. With no app left, a session
+  ends itself once it is idle: a turn that is running finishes first, and a session waiting for an answer waits.
+  A session sent `.endSession`, or whose `events` nobody reads any more, ends as before. An app that died halfway
+  through writing a line leaves a mark in the folder, and the next start ends that session and starts it afresh, so
+  resume the conversation then.
 
 The session starts through the user's login shell, so Claude Code's tools see the same `PATH` as a terminal.
 

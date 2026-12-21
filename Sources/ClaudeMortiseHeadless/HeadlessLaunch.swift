@@ -25,15 +25,18 @@ nonisolated enum HeadlessLaunch {
     for launch: AgentSessionLaunch, inheritedEnvironment: [String: String]
   ) -> LineProcessLaunch {
     let shell = shellThatLoadsTheUsersPath(userShell: inheritedEnvironment["SHELL"])
+    let folder = launch.sessionFolder.map(KeptSessionFolder.init)
 
     return LineProcessLaunch(
       executable: shell.executable,
       arguments: shell.arguments
         + [launch.workingDirectory.path(percentEncoded: false), toolSearchPath(for: launch)]
         + variablesSetAfterTheShellStartsUp(for: launch)
+        + (folder?.launcherArguments() ?? [])
         + claudeCommand(for: launch),
       environment: inheritedEnvironment.filter { !$0.key.hasPrefix(prefixOfVariablesLeftByAClaudeSession) },
-      workingDirectory: launch.workingDirectory
+      workingDirectory: launch.workingDirectory,
+      keptIn: folder
     )
   }
 

@@ -28,6 +28,34 @@ struct HeadlessTranslatorTests {
     )
   }
 
+  @Test func whereASessionStandsIsItsStartSettingsStatusSubagentsAndOpenAsks() {
+    var translator = HeadlessTranslator()
+    let start = AgentSessionStart(permissionMode: "default")
+    let subagent = AgentSubagent(id: "task-1", type: "general-purpose")
+    let answeredAsk = ClaudeWireMessage.ask(
+      ClaudeWireMessage.Ask(requestID: "ask-0", toolName: "Bash", toolCallID: "toolu_0", input: [:], suggestions: [])
+    )
+    let pastMessages: [ClaudeWireMessage] = [
+      .sessionStarted(start), .settingsApplied(model: "claude-haiku-5-5", effort: "low"), .permissionMode("plan"),
+      .sessionState("running"), .subagentStarted(subagent), .subagentStarted(AgentSubagent(id: "task-0")),
+      .taskEnded(id: "task-0"), answeredAsk, Self.permissionAsk, .sessionState("requires_action"),
+    ]
+
+    #expect(translator.standingEvents == [])
+
+    for message in pastMessages {
+      _ = translator.events(for: message)
+    }
+    translator.forgetAsks(answered: ["ask-0"])
+
+    #expect(
+      translator.standingEvents == [
+        .started(start), .modelChanged("claude-haiku-5-5"), .effortChanged("low"), .permissionModeChanged("plan"),
+        .statusChanged(.needsInput), .subagentStarted(subagent),
+      ] + translator.events(for: Self.permissionAsk)
+    )
+  }
+
   @Test func aPermissionRequestShowsTheWholePathAndEveryRuleAlwaysAllowWouldSave() throws {
     var translator = HeadlessTranslator()
     let rules: WireJSON = [

@@ -25,12 +25,14 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var idOfMessageBeingTakenBack: String?
   // A sub-agent's call can end after the turn that started it, so a source waits for its call, not its turn.
   private var toDoReportSourcesByCallID: [String: ToDoReportSource] = [:]
-  private var runningSubagentIDs: Set<String> = []
+  private var runningSubagentsByID: [String: AgentSubagent] = [:]
   private var openAsksByRequestID: [String: ClaudeWireMessage.Ask] = [:]
   private var streamedTextByReplyID: [String: String] = [:]
   private var unfinishedReplyIDsByMessageID: [String: [String]] = [:]
   private var unstreamedReplyCount = 0
   private var unannouncedCallIDs: Set<String> = []
+  private var start: AgentSessionStart?
+  private var status: ClaudeStatus?
   private var model: String?
   private var effort: String?
   private var permissionMode: String?
@@ -176,7 +178,7 @@ nonisolated extension HeadlessTranslator {
     case .unsupportedRequest:
       return []
     case .sessionState(let state):
-      return Self.status(forSessionState: state).map { [.statusChanged($0)] } ?? []
+      return statusEvents(forSessionState: state)
     case .messageStepped(let messageID, let step):
       follow(step, of: messageID)
       return []
@@ -189,10 +191,10 @@ nonisolated extension HeadlessTranslator {
     case .toolResults(let results):
       return results.flatMap { toolEndEvents($0) }
     case .subagentStarted(let subagent):
-      runningSubagentIDs.insert(subagent.id)
+      runningSubagentsByID[subagent.id] = subagent
       return [.subagentStarted(subagent)]
     case .taskEnded(let id):
-      guard runningSubagentIDs.remove(id) != nil else { return [] }
+      guard runningSubagentsByID.removeValue(forKey: id) != nil else { return [] }
 
       return [.subagentEnded(id: id)]
     case .turnResult(let result):
@@ -203,9 +205,18 @@ nonisolated extension HeadlessTranslator {
     }
   }
 
+  private mutating func statusEvents(forSessionState state: String) -> [AgentSessionEvent] {
+    guard let status = Self.status(forSessionState: state) else { return [] }
+
+    self.status = status
+
+    return [.statusChanged(status)]
+  }
+
   private mutating func settingEvents(for message: ClaudeWireMessage) -> [AgentSessionEvent] {
     switch message {
     case .sessionStarted(let start):
+      self.start = start
       permissionMode = start.permissionMode
       return [.started(start)]
     case .settingsApplied(let appliedModel, let effort):
@@ -325,6 +336,26 @@ nonisolated extension HeadlessTranslator {
     unfinishedReplyIDsByMessageID = [:]
     unstreamedReplyCount = 0
     unannouncedCallIDs = []
+  }
+}
+
+nonisolated extension HeadlessTranslator {
+  mutating func forgetAsks(answered requestIDs: [String]) {
+    for requestID in requestIDs {
+      openAsksByRequestID[requestID] = nil
+    }
+  }
+
+  // What an app that joins a running session must hear to show it as it is, in an order that never changes.
+  var standingEvents: [AgentSessionEvent] {
+    let settings: [AgentSessionEvent] = [
+      model.map(AgentSessionEvent.modelChanged), effort.map(AgentSessionEvent.effortChanged),
+      permissionMode.map(AgentSessionEvent.permissionModeChanged), status.map(AgentSessionEvent.statusChanged),
+    ].compactMap(\.self)
+    let subagents = runningSubagentsByID.values.sorted { $0.id < $1.id }.map(AgentSessionEvent.subagentStarted)
+    let asks = openAsksByRequestID.values.sorted { $0.requestID < $1.requestID }.map(Self.askEvent)
+
+    return (start.map { [.started($0)] } ?? []) + settings + subagents + asks
   }
 }
 
