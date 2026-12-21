@@ -205,7 +205,7 @@ struct HeadlessRecordingTests {
     )
   }
 
-  @Test func rejectingAPlanWithANoteLetsClaudeCarryOn() throws {
+  @Test func revisingAPlanLetsClaudeCarryOnWithTheNote() throws {
     let events = try Recording(named: "plan-reject").eventsWhenTheEngineSends(
       [.message("SCENARIO:plan go")], answering: Answer.plan(.revise(note: "Make the plan shorter."))
     )
@@ -220,7 +220,7 @@ struct HeadlessRecordingTests {
     )
   }
 
-  @Test func rejectingAPlanWithoutANoteStopsTheTurn() throws {
+  @Test func rejectingAPlanStopsTheTurn() throws {
     let events = try Recording(named: "plan-reject-stop").eventsWhenTheEngineSends(
       [.message("SCENARIO:plan go"), .message("SCENARIO:text after the denial")], answering: Answer.plan(.rejected)
     )

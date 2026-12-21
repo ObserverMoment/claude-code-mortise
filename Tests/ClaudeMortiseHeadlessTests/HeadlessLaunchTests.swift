@@ -90,10 +90,59 @@ struct HeadlessLaunchTests {
     #expect(
       shell.arguments == [
         "-l", "-c",
-        "[ -f \(startupFile) ] && . \(startupFile) >/dev/null 2>&1 </dev/null; cd -- \"$1\" && shift && exec \"$@\"",
+        "[ -f \(startupFile) ] && . \(startupFile) >/dev/null 2>&1 </dev/null; \(HeadlessLaunch.runCommandInFolder)",
         "--",
       ]
     )
+  }
+
+  @Test func foldersWithSpacesAndAccentsReachTheShellUnchanged() {
+    let launch = AgentSessionLaunch(
+      workingDirectory: URL(filePath: "/Users/dev/My Files/café"),
+      configDirectory: URL(filePath: "/Users/dev/My Files/.claude-café")
+    )
+
+    let arguments = HeadlessLaunch.process(for: launch, inheritedEnvironment: ["SHELL": "/bin/zsh"]).arguments
+
+    #expect(arguments.contains("/Users/dev/My Files/café"))
+    #expect(arguments.contains("CLAUDE_CONFIG_DIR=/Users/dev/My Files/.claude-café"))
+  }
+
+  @Test(.timeLimit(.minutes(1))) func theLaunchWinsOverAStartupFileThatChangesFolderAndAccount() async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: "mortise-launch-\(UUID().uuidString)")
+    let project = home.appending(path: "My Project")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    try """
+    cd /
+    cd() { builtin cd "$1"; }
+    export CLAUDE_CONFIG_DIR=/elsewhere
+    echo noise
+    read swallowed
+
+    """.write(to: home.appending(path: ".bashrc"), atomically: true, encoding: .utf8)
+
+    let shell = HeadlessLaunch.shellThatLoadsTheUsersPath(userShell: "/bin/bash")
+    let standIn = ["/bin/sh", "-c", #"pwd; echo "${CLAUDE_CONFIG_DIR:-unset}"; cat"#]
+    let process = try LineProcessClient.live.start(
+      LineProcessLaunch(
+        executable: shell.executable,
+        arguments: shell.arguments
+          + [project.path(percentEncoded: false)]
+          + HeadlessLaunch.variablesSetAfterTheShellStartsUp(for: AgentSessionLaunch(workingDirectory: project))
+          + standIn,
+        environment: ["HOME": home.path(percentEncoded: false), "PATH": "/usr/bin:/bin"],
+        workingDirectory: home
+      )
+    )
+    var outputs = process.output.makeAsyncIterator()
+
+    process.write("first line")
+    process.closeInput()
+
+    #expect(await outputs.next() == .line(project.path(percentEncoded: false)))
+    #expect(await outputs.next() == .line("unset"))
+    #expect(await outputs.next() == .line("first line"))
+    #expect(await outputs.next() == .exited(status: 0))
   }
 
   @Test func noShellInTheEnvironmentFallsBackToZsh() {

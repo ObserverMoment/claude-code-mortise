@@ -5,11 +5,25 @@ nonisolated private let wireLogger = MortiseLogger("HeadlessWire")
 
 nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   struct Ask: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+      case permission
+      case question
+      case plan
+    }
+
     var requestID: String
     var toolName: String
     var toolCallID: String?
     var input: WireJSON
     var suggestions: [WireJSON]
+
+    var kind: Kind {
+      switch toolName {
+      case AgentPresenceOSC.questionToolName: .question
+      case AgentPresenceOSC.planToolName: .plan
+      default: .permission
+      }
+    }
 
     var suggestionsThatAlwaysAllow: [WireJSON] {
       suggestions.filter { $0["type"]?.string == "addRules" && $0["behavior"]?.string == "allow" }
@@ -109,11 +123,11 @@ nonisolated extension ClaudeWireMessage {
       event["type"]?.string == "content_block_delta",
       event["delta"]?["type"]?.string == "text_delta",
       let messageID = json["api_message_id"]?.string,
-      let blockIndex = event["index"]?.number,
+      let blockIndex = event["index"]?.number.flatMap(Int.init(exactly:)),
       let text = event["delta"]?["text"]?.string
     else { return nil }
 
-    return .textDelta(messageID: messageID, blockIndex: Int(blockIndex), text: text)
+    return .textDelta(messageID: messageID, blockIndex: blockIndex, text: text)
   }
 
   private static func assistant(in json: WireJSON) -> ClaudeWireMessage? {
@@ -162,8 +176,11 @@ nonisolated extension ClaudeWireMessage {
     )
   }
 
+  private static let diagnosticErrorPrefix = "[ede_diagnostic]"
+
   private static func errorText(in result: WireJSON) -> String? {
     let errors = (result["errors"]?.array ?? []).compactMap(\.string)
+      .filter { !$0.hasPrefix(diagnosticErrorPrefix) }
 
     return errors.isEmpty ? result["subtype"]?.string : errors.joined(separator: "\n")
   }

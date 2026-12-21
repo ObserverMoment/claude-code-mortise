@@ -92,7 +92,7 @@ struct HeadlessSessionTests {
     #expect(await events.next() == nil)
   }
 
-  @Test func walkingAwayFromTheEventsTerminatesClaude() async {
+  @Test(.timeLimit(.minutes(1))) func walkingAwayFromTheEventsTerminatesClaude() async {
     let harness = Self.harness()
     var terminated = harness.terminated.makeAsyncIterator()
 

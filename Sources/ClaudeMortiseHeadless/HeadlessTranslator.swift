@@ -28,11 +28,11 @@ nonisolated extension HeadlessTranslator {
     case .stopTurn:
       [controlRequest(ClaudeWireLine.interrupt)]
     case .answerPermission(let requestID, let answer):
-      answerLines(to: requestID) { Self.permissionAnswer(answer, to: $0) }
+      answerLines(to: requestID, of: .permission) { Self.permissionAnswer(answer, to: $0) }
     case .answerQuestion(let requestID, let answer):
-      answerLines(to: requestID) { Self.questionAnswer(answer, to: $0) }
+      answerLines(to: requestID, of: .question) { Self.questionAnswer(answer, to: $0) }
     case .answerPlan(let requestID, let answer):
-      answerLines(to: requestID) { Self.planAnswer(answer, to: $0) }
+      answerLines(to: requestID, of: .plan) { Self.planAnswer(answer, to: $0) }
     case .setModel(let model):
       [controlRequest(ClaudeWireLine.setModel(model))]
     case .setEffort(let effort):
@@ -55,9 +55,11 @@ nonisolated extension HeadlessTranslator {
   }
 
   private mutating func answerLines(
-    to requestID: String, answer: (ClaudeWireMessage.Ask) -> WireJSON
+    to requestID: String, of kind: ClaudeWireMessage.Ask.Kind, answer: (ClaudeWireMessage.Ask) -> WireJSON
   ) -> [String] {
-    guard let ask = openAsksByRequestID.removeValue(forKey: requestID) else { return [] }
+    guard let ask = openAsksByRequestID[requestID], ask.kind == kind else { return [] }
+
+    openAsksByRequestID[requestID] = nil
 
     return [ClaudeWireLine.answer(requestID: requestID, answer(ask))]
   }
@@ -151,7 +153,8 @@ nonisolated extension HeadlessTranslator {
       return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
     case .permissionMode(let mode):
       return change(\.permissionMode, to: mode, event: AgentSessionEvent.permissionModeChanged)
-    default:
+    case .ask, .askWithdrawn, .unsupportedRequest, .sessionState, .title, .textDelta, .assistant, .toolResults,
+      .turnResult, .usageLimits:
       return []
     }
   }
@@ -229,20 +232,20 @@ nonisolated extension HeadlessTranslator {
 
 nonisolated extension HeadlessTranslator {
   private static func askEvent(_ ask: ClaudeWireMessage.Ask) -> AgentSessionEvent {
-    switch ask.toolName {
-    case AgentPresenceOSC.questionToolName:
+    switch ask.kind {
+    case .question:
       .questionAsked(
         AgentQuestionRequest(id: ask.requestID, questions: (ask.input["questions"]?.array ?? []).map(question))
       )
-    case AgentPresenceOSC.planToolName:
+    case .plan:
       .planProposed(AgentPlanProposal(id: ask.requestID, plan: ask.input["plan"]?.string ?? ""))
-    default:
+    case .permission:
       .permissionRequested(
         AgentPermissionRequest(
           id: ask.requestID,
           toolCallID: ask.toolCallID,
           toolName: ask.toolName,
-          detail: permissionDetail(of: ask.input),
+          detail: permissionDetail(of: ask),
           alwaysAllowRules: ask.suggestionsThatAlwaysAllow.flatMap(ruleSummaries)
         )
       )
@@ -268,9 +271,14 @@ nonisolated extension HeadlessTranslator {
     }
   }
 
-  private static func permissionDetail(of input: WireJSON) -> String? {
-    let members = input.members ?? [:]
-    let wholeInput = members.isEmpty ? nil : input.encodedLine
+  private static let outsideToolPrefix = "mcp__"
+
+  // One field can stand for a Claude Code tool's input. An outside tool's fields are unknown, so all are shown.
+  private static func permissionDetail(of ask: ClaudeWireMessage.Ask) -> String? {
+    let members = ask.input.members ?? [:]
+    let wholeInput = members.isEmpty ? nil : ask.input.encodedLine
+
+    guard !ask.toolName.hasPrefix(outsideToolPrefix) else { return wholeInput }
 
     return AgentPresenceOSC.permissionDetail(in: members.compactMapValues(\.string)) ?? wholeInput
   }

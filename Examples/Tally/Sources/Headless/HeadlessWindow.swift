@@ -78,10 +78,13 @@ struct HeadlessConversationView: View {
   @ViewBuilder private var requestCard: some View {
     if let permission = model.permission {
       PermissionCard(request: permission) { model.answer($0, to: permission) }
+        .id(permission.id)
     } else if let question = model.question {
       QuestionCard(request: question) { model.answer($0, to: question) }
+        .id(question.id)
     } else if let plan = model.plan {
       PlanCard(proposal: plan) { model.answer($0, to: plan) }
+        .id(plan.id)
     }
   }
 

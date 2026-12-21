@@ -93,7 +93,36 @@ struct ClaudeWireMessageTests {
     )
   }
 
-  @Test(arguments: ["", "not json", #"{"type":"something_new"}"#, #"{"type":"system","subtype":"something_new"}"#])
+  @Test func aToolAskWithNoToolNameIsMarkedUnsupported() {
+    let line = #"{"type":"control_request","request_id":"req-9","request":{"subtype":"can_use_tool","input":{}}}"#
+
+    #expect(ClaudeWireMessage.parse(line: line) == .unsupportedRequest(requestID: "req-9"))
+  }
+
+  @Test func aTextDeltaWithAnImpossibleBlockIndexIsSkipped() {
+    let line =
+      #"{"type":"stream_event","api_message_id":"msg_1","parent_tool_use_id":null,"event":"#
+      + #"{"type":"content_block_delta","index":1e19,"delta":{"type":"text_delta","text":"Hi"}}}"#
+
+    #expect(ClaudeWireMessage.parse(line: line) == nil)
+  }
+
+  @Test func aFailedTurnWithOnlyADiagnosticLineFallsBackToItsKind() {
+    let line =
+      #"{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"model_error","#
+      + #""errors":["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"]}"#
+
+    #expect(
+      ClaudeWireMessage.parse(line: line)
+        == .turnResult(
+          ClaudeWireMessage.TurnResult(isError: true, terminalReason: "model_error", text: "error_during_execution")
+        )
+    )
+  }
+
+  @Test(arguments: [
+    "", "not json", "[]", "42", "null", #"{"type":"something_new"}"#, #"{"type":"system","subtype":"something_new"}"#,
+  ])
   func linesTheEngineDoesNotKnowAreSkipped(line: String) {
     #expect(ClaudeWireMessage.parse(line: line) == nil)
   }

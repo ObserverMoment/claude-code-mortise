@@ -48,7 +48,7 @@ nonisolated enum HeadlessLaunch {
   }
 
   // A startup file may change folder, so the shell returns to the session's folder, its first argument.
-  static let runCommandInFolder = #"cd -- "$1" && shift && exec "$@""#
+  static let runCommandInFolder = #"builtin cd -- "$1" >/dev/null && shift && exec "$@""#
 
   // A startup file may export its own account folder, so the launch's variables are set after it has run.
   static func variablesSetAfterTheShellStartsUp(for launch: AgentSessionLaunch) -> [String] {

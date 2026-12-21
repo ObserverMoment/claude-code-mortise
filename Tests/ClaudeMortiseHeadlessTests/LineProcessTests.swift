@@ -49,6 +49,16 @@ struct LineProcessTests {
     #expect(await outputs.next() == .exited(status: 0))
   }
 
+  @Test(.timeLimit(.minutes(1))) func aLineLargerThanThePipeArrivesWholeAndBadLinesAreSkipped() async throws {
+    let script = #"head -c 200000 /dev/zero | tr '\0' 'a'; printf '\n\n\303\251\n\377\nok\n'"#
+
+    let outputs = await Self.everything(from: try Self.shell(script))
+
+    #expect(
+      outputs == [.line(String(repeating: "a", count: 200_000)), .line("é"), .line("ok"), .exited(status: 0)]
+    )
+  }
+
   @Test func aLineSeparatorInsideALineDoesNotSplitIt() async throws {
     let process = try Self.shell("printf 'a\u{2028}b\\nc\u{2029}d\\n'")
 
@@ -72,7 +82,7 @@ struct LineProcessTests {
     #expect(await Self.everything(from: process) == [.exited(status: SIGTERM)])
   }
 
-  @Test func writingAfterTheProcessExitedIsHarmless() async throws {
+  @Test(.timeLimit(.minutes(1))) func writingAfterTheProcessExitedIsHarmless() async throws {
     let process = try Self.shell("exit 0")
     _ = await Self.everything(from: process)
 
