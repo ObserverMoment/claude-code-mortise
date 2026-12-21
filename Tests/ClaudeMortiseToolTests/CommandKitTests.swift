@@ -41,6 +41,16 @@ struct CommandKitTests {
     #expect(plugin != (try MortisePlugin(app: app, skill: skill)))
   }
 
+  @Test func thePluginBuiltFromACommandForHeadlessSessionsIsTheHeadlessOne() throws {
+    let app = MortiseApp(name: "Notes", toolName: "notes")
+
+    let plugin = try MortisePlugin(app: app, tool: Notes.self, for: .headless)
+
+    let skill = SkillDocument.make(for: Notes.self, app: app)
+    #expect(plugin == (try MortisePlugin(app: app, skill: skill, for: .headless)))
+    #expect(plugin != (try MortisePlugin(app: app, skill: skill)))
+  }
+
   private struct Notes: ParsableCommand {
     static let configuration = CommandConfiguration(
       abstract: "Work with notes.", subcommands: [Add.self, Delete.self])

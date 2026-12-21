@@ -21,6 +21,7 @@ struct ClaudeWireMessageTests {
 
     #expect(ClaudeWireMessage.parse(line: started) == .messageStepped(messageID: "message-1", .startedItsTurn))
     #expect(ClaudeWireMessage.parse(line: queued) == nil)
+    #expect(ClaudeWireMessage.parse(line: #"{"type":"command_lifecycle","state":"started"}"#) == nil)
   }
 
   @Test func aLinesReportBelongsToItsOnlyToolResult() {
