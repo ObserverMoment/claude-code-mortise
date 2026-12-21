@@ -37,6 +37,18 @@ struct LineProcessTests {
     )
   }
 
+  @Test(.timeLimit(.minutes(1))) func aQuietErrorPipeDoesNotHoldBackOutput() async throws {
+    let process = try Self.shell("echo ready; read line; echo done")
+    var outputs = process.output.makeAsyncIterator()
+
+    #expect(await outputs.next() == .line("ready"))
+
+    process.write("go")
+
+    #expect(await outputs.next() == .line("done"))
+    #expect(await outputs.next() == .exited(status: 0))
+  }
+
   @Test func aLineSeparatorInsideALineDoesNotSplitIt() async throws {
     let process = try Self.shell("printf 'a\u{2028}b\\nc\u{2029}d\\n'")
 

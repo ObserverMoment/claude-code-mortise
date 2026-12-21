@@ -88,26 +88,42 @@ extension LineProcessClient {
     )
   }
 
-  // AsyncBytes.lines also splits at U+2028 and U+2029, which JSON allows unescaped inside a string.
+  // FileHandle.bytes reads every handle on one shared actor, so a pipe with nothing to read holds back the others.
   nonisolated static func forEachLine(in handle: FileHandle, _ receive: (String) -> Void) async {
     let lineEnd = UInt8(ascii: "\n")
     var line = Data()
 
-    do {
-      for try await byte in handle.bytes {
-        guard byte == lineEnd else {
-          line.append(byte)
-          continue
-        }
+    for await chunk in chunks(arrivingIn: handle) {
+      var unread = chunk[...]
 
+      while let end = unread.firstIndex(of: lineEnd) {
+        line.append(unread[..<end])
         if let text = text(of: line) { receive(text) }
+
         line.removeAll(keepingCapacity: true)
+        unread = unread[(end + 1)...]
       }
-    } catch {
-      lineProcessLogger.warning("Reading the process stopped: \(error)")
+
+      line.append(unread)
     }
 
     if let text = text(of: line) { receive(text) }
+  }
+
+  private static func chunks(arrivingIn handle: FileHandle) -> AsyncStream<Data> {
+    AsyncStream { continuation in
+      handle.readabilityHandler = { readable in
+        let chunk = readable.availableData
+
+        guard !chunk.isEmpty else {
+          readable.readabilityHandler = nil
+          continuation.finish()
+          return
+        }
+
+        continuation.yield(chunk)
+      }
+    }
   }
 
   private static func text(of line: Data) -> String? {
