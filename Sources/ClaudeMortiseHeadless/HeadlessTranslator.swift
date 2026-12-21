@@ -346,16 +346,17 @@ nonisolated extension HeadlessTranslator {
     }
   }
 
-  // What an app that joins a running session must hear to show it as it is, in an order that never changes.
+  // Sub-agents and asks are sorted, so an app that joins hears them in the same order every time.
   var standingEvents: [AgentSessionEvent] {
-    let settings: [AgentSessionEvent] = [
-      model.map(AgentSessionEvent.modelChanged), effort.map(AgentSessionEvent.effortChanged),
-      permissionMode.map(AgentSessionEvent.permissionModeChanged), status.map(AgentSessionEvent.statusChanged),
+    let sessionFacts: [AgentSessionEvent] = [
+      start.map(AgentSessionEvent.started), model.map(AgentSessionEvent.modelChanged),
+      effort.map(AgentSessionEvent.effortChanged), permissionMode.map(AgentSessionEvent.permissionModeChanged),
+      status.map(AgentSessionEvent.statusChanged),
     ].compactMap(\.self)
     let subagents = runningSubagentsByID.values.sorted { $0.id < $1.id }.map(AgentSessionEvent.subagentStarted)
     let asks = openAsksByRequestID.values.sorted { $0.requestID < $1.requestID }.map(Self.askEvent)
 
-    return (start.map { [.started($0)] } ?? []) + settings + subagents + asks
+    return sessionFacts + subagents + asks
   }
 }
 

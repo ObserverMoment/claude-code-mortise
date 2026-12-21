@@ -15,7 +15,7 @@ extension AgentSession {
     }
 
     var translator = HeadlessTranslator(makeMessageID: makeMessageID)
-    if !process.joinedARunningProcess {
+    if !process.joinedARunningSession {
       for line in translator.openingLines() {
         process.write(line)
       }
@@ -64,13 +64,19 @@ actor HeadlessSession {
     case .endSession:
       process.closeInput()
     default:
-      let lines = translator.lines(for: command)
-      for line in lines {
-        process.write(line)
-      }
-
-      if let requestID = command.answeredRequestID, !lines.isEmpty { process.noteAnsweredAsk(requestID) }
+      write(translator.lines(for: command), answering: command.answeredRequestID)
     }
+  }
+
+  private func write(_ lines: [String], answering requestID: String?) {
+    for line in lines {
+      process.write(line)
+    }
+
+    let wroteAnAnswer = !lines.isEmpty
+    guard wroteAnAnswer, let requestID else { return }
+
+    process.noteAnsweredAsk(requestID)
   }
 
   // An earlier run of the app already relayed these lines, so they only bring the translator up to date.

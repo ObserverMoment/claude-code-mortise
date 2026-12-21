@@ -7,37 +7,42 @@ nonisolated enum KeptLineProcess {
   static func startOrJoin(_ launch: LineProcessLaunch, in folder: KeptSessionFolder) throws -> LineProcess {
     try folder.claim(for: ProcessInfo.processInfo.processIdentifier)
 
-    let joins = folder.holdsARunningSession && !folder.mayHoldHalfALine
-    if !joins {
-      folder.stopTheSession()
-      try folder.emptyForANewSession()
-      try startDetached(launch)
+    let joinsARunningSession = folder.holdsARunningSession && !folder.mayHoldHalfALine
+    let launchID = (joinsARunningSession ? folder.newestLaunchID : nil) ?? UUID().uuidString
+    if !joinsARunningSession {
+      folder.stopTheSessionItHolds()
+      try folder.emptyForANewSession(startedBy: launchID)
     }
 
+    let (looksAtTheLog, lookAtTheLog) = KeptLogGrowth.looks(at: folder)
+    let launcher = joinsARunningSession ? nil : try startDetached(launch, as: launchID) { lookAtTheLog.yield() }
+    let log = KeptLog(folder: folder, launcherHasEnded: { launcher.map { !$0.isRunning } ?? false })
     let inbox = KeptInbox(folder: folder)
 
     return LineProcess(
-      output: KeptLog(folder: folder).outputs(markingLinesReadBefore: joins),
+      output: log.outputs(lookingOn: looksAtTheLog, joinsARunningSession: joinsARunningSession),
       write: { inbox.write($0) },
-      closeInput: { folder.stopTheSession() },
-      terminate: { folder.stopTheSession() },
-      joinedARunningProcess: joins,
+      closeInput: { folder.stopTheSession(startedBy: launchID) },
+      terminate: { folder.stopTheSession(startedBy: launchID) },
+      joinedARunningSession: joinsARunningSession,
       noteAnsweredAsk: { folder.noteAnsweredAsk($0) },
       answeredAskIDs: { folder.answeredAskIDs }
     )
   }
 
-  private static func startDetached(_ launch: LineProcessLaunch) throws {
-    let process = Process()
-    process.executableURL = launch.executable
-    process.arguments = launch.arguments
-    process.environment = launch.environment
-    process.currentDirectoryURL = launch.workingDirectory
-    process.standardInput = FileHandle.nullDevice
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
+  private static func startDetached(
+    _ launch: LineProcessLaunch, as launchID: String, whenTheLauncherEnds: @escaping @Sendable () -> Void
+  ) throws -> Process {
+    let launcher = launch.processNotYetRun()
+    launcher.environment = launch.environment.merging([KeptSessionFolder.launchIDVariable: launchID]) { $1 }
+    launcher.standardInput = FileHandle.nullDevice
+    launcher.standardOutput = FileHandle.nullDevice
+    launcher.standardError = FileHandle.nullDevice
+    launcher.terminationHandler = { _ in whenTheLauncherEnds() }
 
-    try process.run()
+    try launcher.run()
+
+    return launcher
   }
 }
 
@@ -94,7 +99,7 @@ nonisolated private final class KeptInbox: @unchecked Sendable {
 
   // Claude Code ends on a line it cannot read, so a write this app did not finish is marked for the next app to see.
   private func writeWhole(_ bytes: Data, to descriptor: Int32) {
-    try? Data().write(to: folder.unfinishedWrite)
+    try? Data().write(to: folder.unfinishedWriteMark)
 
     let wroteAll = bytes.withUnsafeBytes { buffer in
       var written = 0
@@ -115,21 +120,34 @@ nonisolated private final class KeptInbox: @unchecked Sendable {
       return
     }
 
-    try? FileManager.default.removeItem(at: folder.unfinishedWrite)
+    try? FileManager.default.removeItem(at: folder.unfinishedWriteMark)
   }
 }
 
 nonisolated private struct KeptLog: Sendable {
-  private static let bytesReadAtOnce = 65_536
-  private static let lineEnd = UInt8(ascii: "\n")
-
   let folder: KeptSessionFolder
+  let launcherHasEnded: @Sendable () -> Bool
 
-  func outputs(markingLinesReadBefore joins: Bool) -> AsyncStream<LineProcessOutput> {
+  // The log is opened before anything else can take the folder, so this reader never follows a later session's log.
+  func outputs(lookingOn looks: AsyncStream<Void>, joinsARunningSession: Bool) -> AsyncStream<LineProcessOutput> {
     let (outputs, continuation) = AsyncStream<LineProcessOutput>.makeStream()
 
+    guard let log = try? FileHandle(forReadingFrom: folder.log) else {
+      let exitStatus = folder.exitStatusOfTheSession ?? KeptSessionFolder.statusOfASessionThatLeftNone
+      continuation.yield(.exited(status: exitStatus))
+      continuation.finish()
+
+      return outputs
+    }
+
     let reading = Task {
-      await relayLines(to: continuation, markingLinesReadBefore: joins)
+      var reader = KeptLogReader(
+        log: log,
+        folder: folder,
+        continuation: continuation,
+        bytesAnEarlierAppRead: joinsARunningSession ? folder.bookmarkedOffset : nil
+      )
+      await relayLines(readBy: &reader, lookingOn: looks)
 
       continuation.finish()
     }
@@ -138,77 +156,113 @@ nonisolated private struct KeptLog: Sendable {
     return outputs
   }
 
-  private func relayLines(
-    to continuation: AsyncStream<LineProcessOutput>.Continuation, markingLinesReadBefore joins: Bool
-  ) async {
-    guard let log = try? FileHandle(forReadingFrom: folder.log) else {
-      continuation.yield(.exited(status: folder.exitStatusOfTheSession ?? EXIT_FAILURE))
+  private func relayLines(readBy reader: inout KeptLogReader, lookingOn looks: AsyncStream<Void>) async {
+    for await _ in looks {
+      // Looked up before the read, so nothing the session wrote on its way out is missed.
+      let exitStatus = exitStatusIfTheSessionHasGone(leaving: reader.log)
+
+      reader.relayWhatTheLogGained()
+      reader.endTheCatchUp()
+      reader.keepTheBookmark()
+
+      guard let exitStatus else { continue }
+
+      reader.relayALastLineWithNoEnd()
+      logWhatTheSessionWroteToItsErrors()
+      reader.continuation.yield(.exited(status: exitStatus))
       return
     }
+  }
 
-    let readBefore = joins ? folder.bookmarkedOffset : 0
-    var isCatchingUp = joins
-    var offset: UInt64 = 0
-    var bookmarkedOffset = readBefore
-    var line = Data()
+  // The launcher's end is asked first, so a status written on its way out is read; a folder removed first gets none.
+  private func exitStatusIfTheSessionHasGone(leaving log: FileHandle) -> Int32? {
+    let hasGoneWithNoWayBack = launcherHasEnded() || !folder.isStillTheLog(log)
+    let statusItLeft = folder.exitStatusOfTheSession
 
-    for await _ in KeptLogGrowth.signals(for: folder) {
-      // Looked up before the read, so nothing the session wrote on its way out is missed.
-      let exitStatus = folder.exitStatusOfTheSession
+    return statusItLeft ?? (hasGoneWithNoWayBack ? KeptSessionFolder.statusOfASessionThatLeftNone : nil)
+  }
 
-      while let chunk = try? log.read(upToCount: Self.bytesReadAtOnce), !chunk.isEmpty {
-        var unread = chunk[...]
+  private func logWhatTheSessionWroteToItsErrors() {
+    guard let errors = folder.whatTheSessionWroteToItsErrors else { return }
 
-        while let end = unread.firstIndex(of: Self.lineEnd) {
-          line.append(unread[..<end])
-          offset += UInt64(line.count) + 1
+    keptProcessLogger.debug(errors)
+  }
+}
 
-          if isCatchingUp, offset > readBefore {
-            isCatchingUp = false
-            continuation.yield(.caughtUp)
-          }
+nonisolated private struct KeptLogReader {
+  private static let bytesReadAtOnce = 65_536
 
-          if let text = LineProcessClient.text(of: line) {
-            continuation.yield(isCatchingUp ? .lineReadBefore(text) : .line(text))
-          }
+  let log: FileHandle
+  let folder: KeptSessionFolder
+  let continuation: AsyncStream<LineProcessOutput>.Continuation
 
-          line.removeAll(keepingCapacity: true)
-          unread = unread[(end + 1)...]
-        }
+  private var splitter = LineSplitter()
+  private var offset: UInt64 = 0
+  private var bookmarkedOffset: UInt64
+  private var bytesStillToCatchUpOn: UInt64?
 
-        line.append(unread)
-      }
+  init(
+    log: FileHandle,
+    folder: KeptSessionFolder,
+    continuation: AsyncStream<LineProcessOutput>.Continuation,
+    bytesAnEarlierAppRead: UInt64?
+  ) {
+    self.log = log
+    self.folder = folder
+    self.continuation = continuation
+    self.bookmarkedOffset = bytesAnEarlierAppRead ?? 0
+    self.bytesStillToCatchUpOn = bytesAnEarlierAppRead
+  }
 
-      if isCatchingUp {
-        isCatchingUp = false
-        continuation.yield(.caughtUp)
-      }
-
-      if offset > bookmarkedOffset {
-        folder.moveBookmark(to: offset)
-        bookmarkedOffset = offset
-      }
-
-      if let exitStatus {
-        if let text = LineProcessClient.text(of: line) { continuation.yield(.line(text)) }
-
-        continuation.yield(.exited(status: exitStatus))
-        return
+  mutating func relayWhatTheLogGained() {
+    while let chunk = try? log.read(upToCount: Self.bytesReadAtOnce), !chunk.isEmpty {
+      for line in splitter.wholeLines(adding: chunk) {
+        relay(line)
       }
     }
+  }
+
+  private mutating func relay(_ line: LineSplitter.WholeLine) {
+    offset += UInt64(line.byteCountWithItsEnd)
+
+    if let readBefore = bytesStillToCatchUpOn, offset > readBefore { endTheCatchUp() }
+
+    guard let text = line.text else { return }
+
+    continuation.yield(bytesStillToCatchUpOn == nil ? .line(text) : .lineReadBefore(text))
+  }
+
+  mutating func endTheCatchUp() {
+    guard bytesStillToCatchUpOn != nil else { return }
+
+    bytesStillToCatchUpOn = nil
+    continuation.yield(.caughtUp)
+  }
+
+  mutating func keepTheBookmark() {
+    guard offset > bookmarkedOffset else { return }
+
+    folder.moveBookmark(to: offset)
+    bookmarkedOffset = offset
+  }
+
+  mutating func relayALastLineWithNoEnd() {
+    guard let text = splitter.takeTheUnfinishedLine() else { return }
+
+    continuation.yield(.line(text))
   }
 }
 
 nonisolated private enum KeptLogGrowth {
   // Many signals while one is being served call for one more look, not one each.
-  static func signals(for folder: KeptSessionFolder) -> AsyncStream<Void> {
-    let (signals, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    continuation.yield()
+  static func looks(at folder: KeptSessionFolder) -> (AsyncStream<Void>, AsyncStream<Void>.Continuation) {
+    let (looks, look) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    look.yield()
 
-    let watchers = Watchers(of: folder) { continuation.yield() }
-    continuation.onTermination = { _ in watchers.cancel() }
+    let watchers = Watchers(of: folder) { look.yield() }
+    look.onTermination = { _ in watchers.cancel() }
 
-    return signals
+    return (looks, look)
   }
 
   // Dispatch sources are safe to cancel from any thread, which is all that is done with them here.
@@ -217,7 +271,9 @@ nonisolated private enum KeptLogGrowth {
 
     #if canImport(Darwin)
       init(of folder: KeptSessionFolder, onChange: @escaping @Sendable () -> Void) {
-        let watched: [(URL, DispatchSource.FileSystemEvent)] = [(folder.log, [.extend, .write]), (folder.url, .write)]
+        let watched: [(URL, DispatchSource.FileSystemEvent)] = [
+          (folder.log, [.extend, .write, .delete, .rename]), (folder.url, [.write, .delete, .rename]),
+        ]
 
         sources = watched.compactMap { file, events in
           let descriptor = open(file.path(percentEncoded: false), O_EVTONLY)

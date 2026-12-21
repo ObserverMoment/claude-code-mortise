@@ -67,11 +67,10 @@ struct HeadlessLaunchTests {
 
     let process = HeadlessLaunch.process(for: launch, inheritedEnvironment: [:])
 
+    let launcherThenClaude = folder.launcherArguments() + HeadlessLaunch.claudeCommand(for: launch)
+
     #expect(process.keptIn == folder)
-    #expect(
-      process.arguments.suffix(8 + HeadlessLaunch.claudeThatSwapsJSONLines.count)
-        == folder.launcherArguments() + HeadlessLaunch.claudeCommand(for: launch)
-    )
+    #expect(Array(process.arguments.suffix(launcherThenClaude.count)) == launcherThenClaude)
   }
 
   @Test func aSessionWithNoFolderEndsWithItsApp() {

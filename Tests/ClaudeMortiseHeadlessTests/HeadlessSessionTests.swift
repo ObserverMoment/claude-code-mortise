@@ -26,7 +26,9 @@ struct HeadlessSessionTests {
       + #"{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"toolu_\#(requestID)","input":{"command":"ls"}}}"#
   }
 
-  static func harness(joiningARunningProcess joins: Bool = false, answeredAskIDs: [String] = []) -> Harness {
+  static func harness(
+    joiningARunningSession joinsARunningSession: Bool = false, answeredAskIDs: [String] = []
+  ) -> Harness {
     let (output, claudeSays) = AsyncStream<LineProcessOutput>.makeStream()
     let (written, writes) = AsyncStream<String>.makeStream()
     let (terminated, terminations) = AsyncStream<Void>.makeStream()
@@ -41,7 +43,7 @@ struct HeadlessSessionTests {
         write: { writes.yield($0) },
         closeInput: { writes.finish() },
         terminate: { terminations.yield() },
-        joinedARunningProcess: joins,
+        joinedARunningSession: joinsARunningSession,
         noteAnsweredAsk: { notes.yield($0) },
         answeredAskIDs: { answeredAskIDs }
       )
@@ -141,7 +143,7 @@ struct HeadlessSessionTests {
   }
 
   @Test func joiningARunningSessionAsksClaudeNothingAndReportsWhereItStands() async {
-    let harness = Self.harness(joiningARunningProcess: true, answeredAskIDs: ["ask-1"])
+    let harness = Self.harness(joiningARunningSession: true, answeredAskIDs: ["ask-1"])
     var written = harness.written.makeAsyncIterator()
     var events = harness.session.events.makeAsyncIterator()
 

@@ -410,10 +410,12 @@ await session.send(.message("Why does the widget flicker?"))
   session stands (`started`, the model, effort and permission mode, the status, sub-agents still running, requests
   still unanswered) and then everything Claude Code wrote after the last line an app read. Ask
   `findsRunningSession(folder)` before starting to learn whether there is one to join. With no app left, a session
-  ends itself once it is idle: a turn that is running finishes first, and a session waiting for an answer waits.
-  A session sent `.endSession`, or whose `events` nobody reads any more, ends as before. An app that died halfway
-  through writing a line leaves a mark in the folder, and the next start ends that session and starts it afresh, so
-  resume the conversation then.
+  ends itself once it is idle: a turn that is running finishes first, a session waiting for an answer waits, and a
+  session that never ran a turn counts as idle. A session sent `.endSession`, or whose `events` nobody reads any
+  more, is stopped with `SIGTERM`, so it ends with `ended(.exited(status: 15))`. One app holds a folder at a time:
+  a start while another running app holds it ends at once with `ended(.failedToStart(reason))`. An app that died
+  halfway through writing a line leaves a mark in the folder, and the next start ends that session and starts it
+  afresh, so resume the conversation then.
 
 The session starts through the user's login shell, so Claude Code's tools see the same `PATH` as a terminal.
 

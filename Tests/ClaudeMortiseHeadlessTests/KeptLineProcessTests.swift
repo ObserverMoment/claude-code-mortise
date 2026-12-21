@@ -7,24 +7,57 @@ import Testing
 struct KeptLineProcessTests {
   static let idle = #"{"type":"system","subtype":"session_state_changed","state":"idle"}"#
   static let running = #"{"type":"system","subtype":"session_state_changed","state":"running"}"#
+  static let waitingForAnAnswer = #"{"type":"system","subtype":"session_state_changed","state":"requires_action"}"#
+  static let secondsBetweenChecksForTheApp = "0.1"
+  static let timeThatOutlastsSeveralChecksForTheApp: Duration = .milliseconds(600)
 
   static func newFolder() -> KeptSessionFolder {
     KeptSessionFolder(url: URL(filePath: NSTemporaryDirectory()).appending(path: "kept-\(UUID().uuidString)"))
   }
 
-  // `cat` stands in for Claude Code: every line written to its inbox comes back in its log.
-  static func startOrJoin(in folder: KeptSessionFolder) throws -> LineProcess {
-    let launcher = Self.signalsUnblocked + folder.launcherArguments(pauseBetweenChecks: "0.1")
+  static let sessionThatEchoesItsInbox = ["cat"]
+
+  static func startOrJoin(
+    in folder: KeptSessionFolder,
+    session: [String] = sessionThatEchoesItsInbox,
+    afterAShellStartUpOf secondsOfStartUp: String = "0"
+  ) throws -> LineProcess {
+    let shellStartUp = ["/bin/sh", "-c", #"sleep "$1"; shift; exec "$@""#, "start-up", secondsOfStartUp]
+    let launcher =
+      Self.signalsUnblocked + shellStartUp
+      + folder.launcherArguments(pauseBetweenChecks: secondsBetweenChecksForTheApp)
 
     return try LineProcessClient.live.start(
       LineProcessLaunch(
         executable: URL(filePath: launcher[0]),
-        arguments: Array(launcher.dropFirst()) + ["cat"],
+        arguments: Array(launcher.dropFirst()) + session,
         environment: [:],
         workingDirectory: URL(filePath: NSTemporaryDirectory()),
         keptIn: folder
       )
     )
+  }
+
+  static func exchange(
+    _ line: String,
+    with process: LineProcess,
+    readingFrom outputs: inout AsyncStream<LineProcessOutput>.Iterator,
+    for time: Duration
+  ) async {
+    let deadline = ContinuousClock.now + time
+
+    while ContinuousClock.now < deadline {
+      process.write(line)
+      #expect(await outputs.next() == .line(line))
+    }
+  }
+
+  static func untilTheBookmarkCovers(_ line: String, in folder: KeptSessionFolder) async {
+    let bytesWithItsEnd = UInt64(line.utf8.count + 1)
+
+    while folder.bookmarkedOffset < bytesWithItsEnd {
+      await Task.yield()
+    }
   }
 
   #if os(Linux)
@@ -48,6 +81,10 @@ struct KeptLineProcessTests {
     return app.processIdentifier
   }
 
+  static func leaveWithNoApp(_ folder: KeptSessionFolder) throws {
+    try Data("\(processIDOfAnAppThatHasGone())\n".utf8).write(to: folder.appProcessIDFile)
+  }
+
   @Test func linesGoInThroughTheInboxAndComeBackThroughTheLog() async throws {
     let folder = Self.newFolder()
     let process = try Self.startOrJoin(in: folder)
@@ -56,7 +93,7 @@ struct KeptLineProcessTests {
     process.write("one")
     process.write(String(repeating: "a", count: 200_000))
 
-    #expect(process.joinedARunningProcess == false)
+    #expect(process.joinedARunningSession == false)
     #expect(await outputs.next() == .line("one"))
     #expect(await outputs.next() == .line(String(repeating: "a", count: 200_000)))
     #expect(folder.holdsARunningSession)
@@ -74,11 +111,11 @@ struct KeptLineProcessTests {
 
     firstApp.write("one")
     #expect(await readByTheFirstApp.next() == .line("one"))
-    while folder.bookmarkedOffset < 4 { await Task.yield() }
+    await Self.untilTheBookmarkCovers("one", in: folder)
 
     let secondApp = try Self.startOrJoin(in: folder)
     var readByTheSecondApp = secondApp.output.makeAsyncIterator()
-    #expect(secondApp.joinedARunningProcess)
+    #expect(secondApp.joinedARunningSession)
     #expect(await readByTheSecondApp.next() == .lineReadBefore("one"))
     #expect(await readByTheSecondApp.next() == .caughtUp)
 
@@ -94,12 +131,10 @@ struct KeptLineProcessTests {
     let process = try Self.startOrJoin(in: folder)
     var outputs = process.output.makeAsyncIterator()
 
-    process.write(Self.running)
-    #expect(await outputs.next() == .line(Self.running))
-
-    try Data("\(Self.processIDOfAnAppThatHasGone())".utf8).write(to: folder.appProcessID)
-    process.write("still working")
-    #expect(await outputs.next() == .line("still working"))
+    try Self.leaveWithNoApp(folder)
+    await Self.exchange(
+      Self.running, with: process, readingFrom: &outputs, for: Self.timeThatOutlastsSeveralChecksForTheApp
+    )
 
     process.write(Self.idle)
     #expect(await outputs.next() == .line(Self.idle))
@@ -111,15 +146,9 @@ struct KeptLineProcessTests {
     let process = try Self.startOrJoin(in: folder)
     var outputs = process.output.makeAsyncIterator()
 
-    process.write(Self.idle)
-    #expect(await outputs.next() == .line(Self.idle))
-
-    for step in 1...20 {
-      process.write("step \(step)")
-      #expect(await outputs.next() == .line("step \(step)"))
-      process.write(Self.idle)
-      #expect(await outputs.next() == .line(Self.idle))
-    }
+    await Self.exchange(
+      Self.idle, with: process, readingFrom: &outputs, for: Self.timeThatOutlastsSeveralChecksForTheApp
+    )
 
     process.terminate()
     #expect(await outputs.next() == .exited(status: SIGTERM))
@@ -132,13 +161,13 @@ struct KeptLineProcessTests {
 
     firstApp.write("one")
     #expect(await readByTheFirstApp.next() == .line("one"))
-    try Data().write(to: folder.unfinishedWrite)
+    try Data().write(to: folder.unfinishedWriteMark)
 
     let secondApp = try Self.startOrJoin(in: folder)
     var readByTheSecondApp = secondApp.output.makeAsyncIterator()
     secondApp.write("two")
 
-    #expect(secondApp.joinedARunningProcess == false)
+    #expect(secondApp.joinedARunningSession == false)
     #expect(await readByTheSecondApp.next() == .line("two"))
 
     secondApp.terminate()
@@ -162,10 +191,107 @@ struct KeptLineProcessTests {
     try folder.claim(for: ProcessInfo.processInfo.processIdentifier)
   }
 
+  @Test func aStrangerNowUsingTheProcessNumberOfAnAppThatHasGoneDoesNotHoldTheSession() throws {
+    let folder = Self.newFolder()
+    let stranger = getppid()
+    try folder.claim(for: stranger)
+    try Data("\(stranger)\nstarted at another time\n".utf8).write(to: folder.appProcessIDFile)
+
+    try folder.claim(for: ProcessInfo.processInfo.processIdentifier)
+  }
+
+  @Test func withNoAppLeftASessionThatNeverRanATurnEndsItself() async throws {
+    let folder = Self.newFolder()
+    let process = try Self.startOrJoin(in: folder)
+    var outputs = process.output.makeAsyncIterator()
+
+    process.write("a line that tells of no state")
+    #expect(await outputs.next() == .line("a line that tells of no state"))
+    try Self.leaveWithNoApp(folder)
+
+    #expect(await outputs.next() == .exited(status: SIGTERM))
+  }
+
+  @Test func aSessionWaitingForAnAnswerStaysWithNoAppLeft() async throws {
+    let folder = Self.newFolder()
+    let process = try Self.startOrJoin(in: folder)
+    var outputs = process.output.makeAsyncIterator()
+
+    try Self.leaveWithNoApp(folder)
+    await Self.exchange(
+      Self.waitingForAnAnswer, with: process, readingFrom: &outputs,
+      for: Self.timeThatOutlastsSeveralChecksForTheApp
+    )
+
+    process.terminate()
+    #expect(await outputs.next() == .exited(status: SIGTERM))
+  }
+
+  @Test func aSessionStoppedWhileItsShellStartsUpNeverStarts() async throws {
+    let folder = Self.newFolder()
+    let process = try Self.startOrJoin(in: folder, afterAShellStartUpOf: "0.3")
+    var outputs = process.output.makeAsyncIterator()
+
+    process.terminate()
+
+    #expect(await outputs.next() == .exited(status: KeptSessionFolder.statusOfASessionThatLeftNone))
+    #expect(folder.holdsARunningSession == false)
+    #expect(FileManager.default.fileExists(atPath: folder.sessionProcessIDFile.path(percentEncoded: false)) == false)
+  }
+
+  @Test func aSecondStartWhileTheFirstStartsUpLeavesOneSession() async throws {
+    let folder = Self.newFolder()
+    let firstStart = try Self.startOrJoin(in: folder, afterAShellStartUpOf: "0.3")
+    var readByTheFirstStart = firstStart.output.makeAsyncIterator()
+
+    let secondStart = try Self.startOrJoin(in: folder)
+    var readByTheSecondStart = secondStart.output.makeAsyncIterator()
+    secondStart.write("one")
+
+    #expect(await readByTheFirstStart.next() == .exited(status: KeptSessionFolder.statusOfASessionThatLeftNone))
+    #expect(await readByTheSecondStart.next() == .line("one"))
+
+    firstStart.terminate()
+    secondStart.write("two")
+    #expect(await readByTheSecondStart.next() == .line("two"))
+
+    secondStart.terminate()
+    #expect(await readByTheSecondStart.next() == .exited(status: SIGTERM))
+  }
+
+  @Test func aSessionWhoseFolderGoesIsReportedAsEnded() async throws {
+    let folder = Self.newFolder()
+    let process = try Self.startOrJoin(in: folder)
+    var outputs = process.output.makeAsyncIterator()
+
+    process.write("one")
+    #expect(await outputs.next() == .line("one"))
+
+    process.terminate()
+    try FileManager.default.removeItem(at: folder.url)
+
+    let ending = await outputs.next()
+    let statusesOfASessionThatWasStopped = [SIGTERM, KeptSessionFolder.statusOfASessionThatLeftNone]
+    #expect(statusesOfASessionThatWasStopped.map(LineProcessOutput.exited).contains { $0 == ending })
+  }
+
+  @Test func aSessionToldToStopIsNotOneToJoin() throws {
+    let folder = Self.newFolder()
+    try folder.claim(for: ProcessInfo.processInfo.processIdentifier)
+    try folder.emptyForANewSession(startedBy: "a launch")
+    let readingAsASessionWould = open(folder.inbox.path(percentEncoded: false), O_RDONLY | O_NONBLOCK)
+    defer { close(readingAsASessionWould) }
+    #expect(folder.holdsARunningSession)
+
+    folder.stopTheSessionItHolds()
+
+    #expect(folder.holdsARunningSession == false)
+  }
+
   @Test func answeredAsksAreKeptWithTheSession() throws {
     let folder = Self.newFolder()
     try folder.claim(for: ProcessInfo.processInfo.processIdentifier)
-    try folder.emptyForANewSession()
+    try folder.emptyForANewSession(startedBy: "a launch")
 
     folder.noteAnsweredAsk("ask-1")
     folder.noteAnsweredAsk("ask-2")
