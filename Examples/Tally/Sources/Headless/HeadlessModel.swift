@@ -11,7 +11,7 @@ final class HeadlessModel {
     var accountFolder = ""
     var name = ""
     var resumesByName = false
-    var model = "haiku"
+    var modelID = "haiku"
     var clientLabel = ""
   }
 
@@ -19,8 +19,14 @@ final class HeadlessModel {
     enum Kind: Equatable {
       case you
       case claude
-      case tool(succeeded: Bool?)
-      case turnEnd
+      case tool(ToolState)
+      case turnCutShort
+    }
+
+    enum ToolState: Equatable {
+      case running
+      case succeeded
+      case failed
     }
 
     var id: String
@@ -39,19 +45,28 @@ final class HeadlessModel {
   private(set) var sessionName = ""
   private(set) var account = AgentAccount()
   private(set) var models: [AgentModelChoice] = []
-  private(set) var model = ""
+  private(set) var modelID = ""
   private(set) var effort = ""
   private(set) var permissionMode = ""
   private(set) var percentUsedByWindow: [String: Double] = [:]
-  private(set) var permission: AgentPermissionRequest?
-  private(set) var question: AgentQuestionRequest?
-  private(set) var plan: AgentPlanProposal?
   private(set) var end: AgentSessionEnd?
+
+  private var permissions: [AgentPermissionRequest] = []
+  private var questions: [AgentQuestionRequest] = []
+  private var plans: [AgentPlanProposal] = []
 
   @ObservationIgnored private var commands: AsyncStream<AgentSessionCommand>.Continuation?
 
+  var permission: AgentPermissionRequest? { permissions.first }
+  var question: AgentQuestionRequest? { questions.first }
+  var plan: AgentPlanProposal? { plans.first }
+
+  var isTurnRunning: Bool {
+    status == .busy || status == .needsInput
+  }
+
   var modelChoice: AgentModelChoice? {
-    models.first { $0.id == model || $0.resolvedID == model }
+    models.first { $0.id == modelID || $0.resolvedID == modelID }
   }
 
   var effortLevels: [String] {
@@ -95,30 +110,30 @@ final class HeadlessModel {
 
     draft = ""
     entries.append(Entry(id: UUID().uuidString, kind: .you, text: message))
-    commands?.yield(.send(message))
+    commands?.yield(.message(message))
   }
 
   func stopTurn() {
-    commands?.yield(.stop)
+    commands?.yield(.stopTurn)
   }
 
   func answer(_ answer: AgentPermissionAnswer, to request: AgentPermissionRequest) {
-    permission = nil
+    withdraw(request.id)
     commands?.yield(.answerPermission(requestID: request.id, answer))
   }
 
   func answer(_ answer: AgentQuestionAnswer, to request: AgentQuestionRequest) {
-    question = nil
+    withdraw(request.id)
     commands?.yield(.answerQuestion(requestID: request.id, answer))
   }
 
   func answer(_ answer: AgentPlanAnswer, to proposal: AgentPlanProposal) {
-    plan = nil
+    withdraw(proposal.id)
     commands?.yield(.answerPlan(requestID: proposal.id, answer))
   }
 
-  func choose(model: String) {
-    commands?.yield(.setModel(model))
+  func choose(modelID: String) {
+    commands?.yield(.setModel(modelID))
   }
 
   func choose(effort: String) {
@@ -130,7 +145,7 @@ final class HeadlessModel {
   }
 
   func endSession() {
-    commands?.yield(.end)
+    commands?.yield(.endSession)
   }
 
   private var launch: AgentSessionLaunch {
@@ -140,7 +155,7 @@ final class HeadlessModel {
         ? nil : URL(filePath: NSString(string: choices.accountFolder).expandingTildeInPath),
       conversation: choices.resumesByName ? .resumed(idOrName: choices.name) : .new(id: UUID()),
       name: choices.resumesByName || choices.name.isEmpty ? nil : choices.name,
-      model: choices.model.isEmpty ? nil : choices.model,
+      model: choices.modelID.isEmpty ? nil : choices.modelID,
       extraEnvironment: choices.clientLabel.isEmpty ? [:] : [Self.clientLabelVariable: choices.clientLabel]
     )
   }
@@ -151,52 +166,63 @@ final class HeadlessModel {
     sessionName = choices.name
     account = AgentAccount()
     models = []
-    model = ""
+    modelID = ""
     effort = ""
     permissionMode = ""
     percentUsedByWindow = [:]
-    permission = nil
-    question = nil
-    plan = nil
+    permissions = []
+    questions = []
+    plans = []
     end = nil
   }
 
   private func apply(_ event: AgentSessionEvent) {
     switch event {
     case .replyText(let reply): show(Entry(id: reply.id, kind: .claude, text: reply.text))
-    case .toolStarted(let call):
-      let line = [call.name, call.detail].compactMap(\.self).joined(separator: "  ")
-      show(Entry(id: call.id, kind: .tool(succeeded: nil), text: line))
+    case .toolStarted(let call): toolStarted(call)
     case .toolEnded(let callID, let succeeded): toolEnded(callID, succeeded: succeeded)
-    case .permissionRequested(let request): permission = request
-    case .questionAsked(let request): question = request
-    case .planProposed(let proposal): plan = proposal
+    case .permissionRequested(let request): permissions.append(request)
+    case .questionAsked(let request): questions.append(request)
+    case .planProposed(let proposal): plans.append(proposal)
     case .requestWithdrawn(let requestID): withdraw(requestID)
     case .turnEnded(let outcome): turnEnded(outcome)
-    default: applySessionFact(event)
+    case .started, .statusChanged, .modelChanged, .effortChanged, .permissionModeChanged, .renamed, .usageChanged,
+      .ended:
+      applySessionFact(event)
     }
   }
 
   private func applySessionFact(_ event: AgentSessionEvent) {
     switch event {
-    case .started(let start):
-      account = start.account
-      models = start.models
-      permissionMode = start.permissionMode ?? ""
-      commands?.yield(.readUsage)
+    case .started(let start): started(start)
     case .statusChanged(let status): self.status = status
-    case .modelChanged(let model): self.model = model
+    case .modelChanged(let modelID): self.modelID = modelID
     case .effortChanged(let effort): self.effort = effort
     case .permissionModeChanged(let mode): permissionMode = mode
     case .renamed(let name): sessionName = name
     case .usageChanged(let limit): usageChanged(limit)
     case .ended(let end): sessionEnded(end)
-    default: return
+    case .replyText, .toolStarted, .toolEnded, .permissionRequested, .questionAsked, .planProposed,
+      .requestWithdrawn, .turnEnded:
+      return
     }
   }
 
+  private func started(_ start: AgentSessionStart) {
+    account = start.account
+    models = start.models
+    permissionMode = start.permissionMode ?? ""
+    commands?.yield(.readUsage)
+  }
+
+  private func toolStarted(_ call: AgentToolCall) {
+    let line = [call.name, call.detail].compactMap(\.self).joined(separator: "  ")
+
+    show(Entry(id: call.id, kind: .tool(.running), text: line))
+  }
+
   private func show(_ entry: Entry) {
-    guard let index = entries.firstIndex(where: { $0.id == entry.id }) else {
+    guard let index = entries.lastIndex(where: { $0.id == entry.id }) else {
       entries.append(entry)
       return
     }
@@ -205,15 +231,15 @@ final class HeadlessModel {
   }
 
   private func toolEnded(_ callID: String, succeeded: Bool) {
-    guard let index = entries.firstIndex(where: { $0.id == callID }) else { return }
+    guard let index = entries.lastIndex(where: { $0.id == callID }) else { return }
 
-    entries[index].kind = .tool(succeeded: succeeded)
+    entries[index].kind = .tool(succeeded ? .succeeded : .failed)
   }
 
   private func withdraw(_ requestID: String) {
-    if permission?.id == requestID { permission = nil }
-    if question?.id == requestID { question = nil }
-    if plan?.id == requestID { plan = nil }
+    permissions.removeAll { $0.id == requestID }
+    questions.removeAll { $0.id == requestID }
+    plans.removeAll { $0.id == requestID }
   }
 
   private func usageChanged(_ limit: AgentUsageLimit) {
@@ -227,8 +253,8 @@ final class HeadlessModel {
 
     switch outcome {
     case .completed: return
-    case .stopped: entries.append(Entry(id: UUID().uuidString, kind: .turnEnd, text: "Stopped"))
-    case .failed(let message): entries.append(Entry(id: UUID().uuidString, kind: .turnEnd, text: message))
+    case .stopped: entries.append(Entry(id: UUID().uuidString, kind: .turnCutShort, text: "Stopped"))
+    case .failed(let message): entries.append(Entry(id: UUID().uuidString, kind: .turnCutShort, text: message))
     }
   }
 

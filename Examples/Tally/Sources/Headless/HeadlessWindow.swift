@@ -27,7 +27,7 @@ struct HeadlessLaunchForm: View {
       TextField("Account folder", text: $model.choices.accountFolder, prompt: Text("~/.claude"))
       TextField("Session name", text: $model.choices.name)
       Toggle("Resume the session with this name", isOn: $model.choices.resumesByName)
-      TextField("Model", text: $model.choices.model)
+      TextField("Model", text: $model.choices.modelID)
       TextField("Client label", text: $model.choices.clientLabel, prompt: Text("sdk-cli"))
 
       if let end = model.end {
@@ -92,12 +92,12 @@ struct HeadlessConversationView: View {
         .lineLimit(1...6)
         .onSubmit(model.sendDraft)
 
-      if model.status == .idle || model.status == nil {
-        Button("Send", action: model.sendDraft)
-          .keyboardShortcut(.defaultAction)
-      } else {
+      if model.isTurnRunning {
         Button("Stop", action: model.stopTurn)
           .keyboardShortcut(.cancelAction)
+      } else {
+        Button("Send", action: model.sendDraft)
+          .keyboardShortcut(.defaultAction)
       }
     }
     .padding()
@@ -142,10 +142,11 @@ struct HeadlessSessionBar: View {
 
   private var modelPicker: some View {
     Picker(
-      "Model", selection: Binding(get: { model.modelChoice?.id ?? model.model }, set: { model.choose(model: $0) })
+      "Model",
+      selection: Binding(get: { model.modelChoice?.id ?? model.modelID }, set: { model.choose(modelID: $0) })
     ) {
       if model.modelChoice == nil {
-        Text(model.model).tag(model.model)
+        Text(model.modelID).tag(model.modelID)
       }
 
       ForEach(model.models) { choice in
@@ -183,11 +184,11 @@ struct HeadlessEntryRow: View {
       Text(entry.text)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
-    case .tool(let succeeded):
-      Label(entry.text, systemImage: succeeded.toolSymbol)
+    case .tool(let state):
+      Label(entry.text, systemImage: state.symbol)
         .font(.callout.monospaced())
-        .foregroundStyle(succeeded == false ? .red : .secondary)
-    case .turnEnd:
+        .foregroundStyle(state == .failed ? .red : .secondary)
+    case .turnCutShort:
       Label(entry.text, systemImage: "exclamationmark.octagon")
         .foregroundStyle(.red)
     }
@@ -223,12 +224,12 @@ extension ClaudeStatus? {
   }
 }
 
-extension Bool? {
-  fileprivate var toolSymbol: String {
+extension HeadlessModel.Entry.ToolState {
+  fileprivate var symbol: String {
     switch self {
-    case true?: "checkmark"
-    case false?: "xmark"
-    case nil: "ellipsis"
+    case .running: "ellipsis"
+    case .succeeded: "checkmark"
+    case .failed: "xmark"
     }
   }
 }

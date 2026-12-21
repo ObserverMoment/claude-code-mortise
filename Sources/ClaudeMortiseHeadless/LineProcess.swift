@@ -41,44 +41,20 @@ extension LineProcessClient {
     process.standardOutput = outputPipe
     process.standardError = errorPipe
 
-    let (exitStatuses, exitStatus) = AsyncStream<Int32>.makeStream()
+    let (exitStatuses, exitContinuation) = AsyncStream<Int32>.makeStream()
     process.terminationHandler = { exited in
-      exitStatus.yield(exited.terminationStatus)
-      exitStatus.finish()
+      exitContinuation.yield(exited.terminationStatus)
+      exitContinuation.finish()
     }
 
     try process.run()
 
+    logLines(arrivingIn: errorPipe.fileHandleForReading)
     let input = inputPipe.fileHandleForWriting
-    // A write to a process that has exited would otherwise end this app with SIGPIPE.
-    _ = fcntl(input.fileDescriptor, F_SETNOSIGPIPE, 1)
-
-    let errors = errorPipe.fileHandleForReading
-    Task {
-      await LineProcessClient.forEachLine(in: errors) { lineProcessLogger.debug($0) }
-    }
-
-    let (output, outputContinuation) = AsyncStream<LineProcessOutput>.makeStream()
-    let lines = outputPipe.fileHandleForReading
-    Task {
-      await LineProcessClient.forEachLine(in: lines) { outputContinuation.yield(.line($0)) }
-
-      for await status in exitStatuses {
-        outputContinuation.yield(.exited(status: status))
-      }
-
-      outputContinuation.finish()
-    }
 
     return LineProcess(
-      output: output,
-      write: { line in
-        do {
-          try input.write(contentsOf: Data((line + "\n").utf8))
-        } catch {
-          lineProcessLogger.warning("A line did not reach the process: \(error)")
-        }
-      },
+      output: linesThenExitStatus(from: outputPipe.fileHandleForReading, exitStatuses: exitStatuses),
+      write: lineWriter(to: input),
       closeInput: { try? input.close() },
       terminate: {
         guard process.isRunning else { return }
@@ -86,6 +62,43 @@ extension LineProcessClient {
         process.terminate()
       }
     )
+  }
+
+  private nonisolated static func logLines(arrivingIn errors: FileHandle) {
+    Task {
+      await forEachLine(in: errors) { lineProcessLogger.debug($0) }
+    }
+  }
+
+  private nonisolated static func linesThenExitStatus(
+    from lines: FileHandle, exitStatuses: AsyncStream<Int32>
+  ) -> AsyncStream<LineProcessOutput> {
+    let (output, continuation) = AsyncStream<LineProcessOutput>.makeStream()
+
+    Task {
+      await forEachLine(in: lines) { continuation.yield(.line($0)) }
+
+      for await status in exitStatuses {
+        continuation.yield(.exited(status: status))
+      }
+
+      continuation.finish()
+    }
+
+    return output
+  }
+
+  private nonisolated static func lineWriter(to input: FileHandle) -> @Sendable (String) -> Void {
+    // A write to a process that has exited would otherwise end this app with SIGPIPE.
+    _ = fcntl(input.fileDescriptor, F_SETNOSIGPIPE, 1)
+
+    return { line in
+      do {
+        try input.write(contentsOf: Data((line + "\n").utf8))
+      } catch {
+        lineProcessLogger.warning("A line did not reach the process: \(error)")
+      }
+    }
   }
 
   // FileHandle.bytes reads every handle on one shared actor, so a pipe with nothing to read holds back the others.

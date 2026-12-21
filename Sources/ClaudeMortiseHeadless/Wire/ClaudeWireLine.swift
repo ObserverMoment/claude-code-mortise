@@ -3,6 +3,7 @@ nonisolated enum ClaudeWireLine {
   static let readSettings: WireJSON = ["subtype": "get_settings"]
   static let interrupt: WireJSON = ["subtype": "interrupt"]
   static let readUsage: WireJSON = ["subtype": "get_usage", "skip_behaviors": true]
+  static let unsupportedRequest = "This app does not support that request."
 
   static func setModel(_ model: String) -> WireJSON {
     ["subtype": "set_model", "model": .string(model)]
@@ -30,6 +31,15 @@ nonisolated enum ClaudeWireLine {
     let message: WireJSON = [
       "type": "control_response",
       "response": ["subtype": "success", "request_id": .string(requestID), "response": answer],
+    ]
+
+    return message.encodedLine
+  }
+
+  static func refusal(requestID: String) -> String {
+    let message: WireJSON = [
+      "type": "control_response",
+      "response": ["subtype": "error", "request_id": .string(requestID), "error": .string(unsupportedRequest)],
     ]
 
     return message.encodedLine

@@ -25,7 +25,7 @@ struct HeadlessRecordingTests {
   static let plan = "# Plan\n\n1. Do the thing\n2. Check it\n"
 
   @Test func startUpReportsTheSessionThenItsModelAndEffort() throws {
-    let events = try Recording(named: "text").eventsWhenTheEngineSends([.send("SCENARIO:text go")])
+    let events = try Recording(named: "text").eventsWhenTheEngineSends([.message("SCENARIO:text go")])
 
     guard case .started(let start) = events.first else {
       Issue.record("The first event was \(String(describing: events.first))")
@@ -56,7 +56,7 @@ struct HeadlessRecordingTests {
   }
 
   @Test func aReplyGrowsAsItStreamsThenCompletesUnderTheSameID() throws {
-    let events = try Recording(named: "text").eventsWhenTheEngineSends([.send("SCENARIO:text go")])
+    let events = try Recording(named: "text").eventsWhenTheEngineSends([.message("SCENARIO:text go")])
 
     let replyID = "msg_fixture_05/0"
     let textsSoFar = [
@@ -79,7 +79,7 @@ struct HeadlessRecordingTests {
 
   @Test func aCommandWaitsForPermissionThenRuns() throws {
     let events = try Recording(named: "bash").eventsWhenTheEngineSends(
-      [.send("SCENARIO:bash go")], answering: Answer.permission(.allowOnce)
+      [.message("SCENARIO:bash go")], answering: Answer.permission(.allowOnce)
     )
 
     #expect(
@@ -92,9 +92,9 @@ struct HeadlessRecordingTests {
           AgentPermissionRequest(
             id: "4a41ef61-6d5a-428d-ab63-caa1e7e199c3",
             toolCallID: "toolu_fixture_04",
-            tool: "Bash",
+            toolName: "Bash",
             detail: Self.touchCommand,
-            alwaysAllowRule: "Bash(\(Self.touchCommand))"
+            alwaysAllowRules: ["Bash(\(Self.touchCommand))"]
           )
         ),
         .statusChanged(.busy),
@@ -108,7 +108,7 @@ struct HeadlessRecordingTests {
 
   @Test func allowingAlwaysMeansTheSameCommandIsNotAskedAgain() throws {
     let events = try Recording(named: "bash-always").eventsWhenTheEngineSends(
-      [.send("SCENARIO:bash go"), .send("SCENARIO:bash again")], answering: Answer.permission(.allowAlways)
+      [.message("SCENARIO:bash go"), .message("SCENARIO:bash again")], answering: Answer.permission(.allowAlways)
     )
 
     #expect(events.count { $0.isPermissionRequest } == 1)
@@ -123,7 +123,7 @@ struct HeadlessRecordingTests {
   }
 
   @Test func stoppingWithdrawsAnOpenPermissionRequest() throws {
-    let events = try Recording(named: "bash-hold").eventsWhenTheEngineSends([.send("SCENARIO:bash go"), .stop])
+    let events = try Recording(named: "bash-hold").eventsWhenTheEngineSends([.message("SCENARIO:bash go"), .stopTurn])
 
     #expect(
       events.afterStartUp.withoutTextStillStreaming.suffix(5) == [
@@ -138,7 +138,7 @@ struct HeadlessRecordingTests {
 
   @Test func denyingStopsTheTurnAndTheNextMessageStillRuns() throws {
     let events = try Recording(named: "bash-deny-stop").eventsWhenTheEngineSends(
-      [.send("SCENARIO:bash go"), .send("SCENARIO:text after the denial")], answering: Answer.permission(.deny)
+      [.message("SCENARIO:bash go"), .message("SCENARIO:text after the denial")], answering: Answer.permission(.deny)
     )
 
     #expect(
@@ -158,7 +158,7 @@ struct HeadlessRecordingTests {
   @Test func aQuestionIsAskedOnceAndItsAnswerLetsTheTurnFinish() throws {
     let picks = ["Which fruit?": ["Cherry"], "Which sizes?": ["Small", "Large"]]
     let events = try Recording(named: "question").eventsWhenTheEngineSends(
-      [.send("SCENARIO:question go")], answering: Answer.question(.answered(picks))
+      [.message("SCENARIO:question go")], answering: Answer.question(.answered(optionLabelsByQuestion: picks))
     )
 
     #expect(
@@ -178,7 +178,7 @@ struct HeadlessRecordingTests {
 
   @Test func decliningAQuestionStopsTheTurn() throws {
     let events = try Recording(named: "question-decline").eventsWhenTheEngineSends(
-      [.send("SCENARIO:question go")], answering: Answer.question(.declined)
+      [.message("SCENARIO:question go")], answering: Answer.question(.declined)
     )
 
     #expect(events.suffix(3) == [.statusChanged(.busy), .turnEnded(.stopped), .statusChanged(.idle)])
@@ -186,7 +186,7 @@ struct HeadlessRecordingTests {
 
   @Test func anApprovedPlanLeavesPlanModeAndTheTurnFinishes() throws {
     let events = try Recording(named: "plan").eventsWhenTheEngineSends(
-      [.send("SCENARIO:plan go")], answering: Answer.plan(.approved)
+      [.message("SCENARIO:plan go")], answering: Answer.plan(.approved)
     )
 
     #expect(
@@ -207,7 +207,7 @@ struct HeadlessRecordingTests {
 
   @Test func rejectingAPlanWithANoteLetsClaudeCarryOn() throws {
     let events = try Recording(named: "plan-reject").eventsWhenTheEngineSends(
-      [.send("SCENARIO:plan go")], answering: Answer.plan(.rejected(note: "Make the plan shorter."))
+      [.message("SCENARIO:plan go")], answering: Answer.plan(.revise(note: "Make the plan shorter."))
     )
 
     #expect(
@@ -222,7 +222,7 @@ struct HeadlessRecordingTests {
 
   @Test func rejectingAPlanWithoutANoteStopsTheTurn() throws {
     let events = try Recording(named: "plan-reject-stop").eventsWhenTheEngineSends(
-      [.send("SCENARIO:plan go"), .send("SCENARIO:text after the denial")], answering: Answer.plan(.rejected(note: nil))
+      [.message("SCENARIO:plan go"), .message("SCENARIO:text after the denial")], answering: Answer.plan(.rejected)
     )
 
     #expect(events.count { $0 == .turnEnded(.stopped) } == 1)
@@ -231,7 +231,7 @@ struct HeadlessRecordingTests {
 
   @Test func stoppingMidReplyKeepsTheTextSoFarAndTheNextMessageStillRuns() throws {
     let events = try Recording(named: "interrupt").eventsWhenTheEngineSends(
-      [.send("SCENARIO:slow please"), .stop, .send("SCENARIO:text after interrupt")]
+      [.message("SCENARIO:slow please"), .stopTurn, .message("SCENARIO:text after interrupt")]
     )
 
     #expect(
@@ -251,7 +251,7 @@ struct HeadlessRecordingTests {
   }
 
   @Test func aSubAgentsOwnWordsStayOutOfTheConversation() throws {
-    let events = try Recording(named: "agent").eventsWhenTheEngineSends([.send("SCENARIO:agent go")])
+    let events = try Recording(named: "agent").eventsWhenTheEngineSends([.message("SCENARIO:agent go")])
 
     #expect(
       events.afterStartUp.withoutTextStillStreaming == [
@@ -268,7 +268,7 @@ struct HeadlessRecordingTests {
   }
 
   @Test func anAPIErrorFailsTheTurnWithClaudeCodesMessage() throws {
-    let events = try Recording(named: "apierror").eventsWhenTheEngineSends([.send("SCENARIO:apierror go")])
+    let events = try Recording(named: "apierror").eventsWhenTheEngineSends([.message("SCENARIO:apierror go")])
 
     #expect(
       events.afterStartUp == [
@@ -285,7 +285,7 @@ struct HeadlessRecordingTests {
       .setEffort("low"),
       .setPermissionMode("plan"),
       .rename("Fix the widget"),
-      .send("SCENARIO:text one"),
+      .message("SCENARIO:text one"),
     ])
 
     #expect(
@@ -305,13 +305,13 @@ struct HeadlessRecordingTests {
   }
 
   @Test func aSessionStartedWithANameReportsIt() throws {
-    let events = try Recording(named: "named").eventsWhenTheEngineSends([.send("SCENARIO:named go")])
+    let events = try Recording(named: "named").eventsWhenTheEngineSends([.message("SCENARIO:named go")])
 
     #expect(events.first == .renamed("Fix the login bug"))
   }
 
   @Test func readingUsageWithNoPlanReportsNoLimits() throws {
-    let events = try Recording(named: "usage").eventsWhenTheEngineSends([.send("SCENARIO:text one"), .readUsage])
+    let events = try Recording(named: "usage").eventsWhenTheEngineSends([.message("SCENARIO:text one"), .readUsage])
 
     #expect(
       events.afterStartUp.withoutTextStillStreaming == [
@@ -325,7 +325,7 @@ struct HeadlessRecordingTests {
 
   @Test func twoMessagesSentTogetherEachGetTheirOwnTurn() throws {
     let events = try Recording(named: "two-turns").eventsWhenTheEngineSends([
-      .send("SCENARIO:text first"), .send("SCENARIO:text queued second"),
+      .message("SCENARIO:text first"), .message("SCENARIO:text queued second"),
     ])
 
     #expect(

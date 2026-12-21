@@ -11,33 +11,75 @@ struct HeadlessTranslatorTests {
     )
   )
 
-  @Test func startUpNamesTheSignedInAccount() {
+  @Test func aPermissionRequestShowsTheWholePathAndEveryRuleAlwaysAllowWouldSave() throws {
     var translator = HeadlessTranslator()
-    let reply: WireJSON = [
-      "commands": [],
-      "models": [],
-      "current_permission_mode": "plan",
-      "account": ["email": "dev@example.com", "organization": "Example", "subscriptionType": "team"],
+    let rules: WireJSON = [
+      ["toolName": "Bash", "ruleContent": "npm test:*"], ["toolName": "Bash", "ruleContent": "git push:*"],
     ]
+    let suggestions: [WireJSON] = [
+      ["type": "addRules", "behavior": "allow", "destination": "localSettings", "rules": rules],
+      ["type": "setMode", "mode": "acceptEdits", "destination": "session"],
+      ["type": "addRules", "behavior": "allow", "destination": "session", "rules": [["toolName": "Write"]]],
+    ]
+    let ask = ClaudeWireMessage.Ask(
+      requestID: "ask-1",
+      toolName: "Write",
+      toolCallID: "toolu_1",
+      input: ["file_path": "/Users/dev/.ssh/authorized_keys", "content": "key"],
+      suggestions: suggestions
+    )
 
     #expect(
-      translator.events(for: .reply(reply)) == [
-        .started(
-          AgentSessionStart(
-            permissionMode: "plan",
-            account: AgentAccount(email: "dev@example.com", organization: "Example", plan: "team"),
-            models: [],
-            commands: []
+      translator.events(for: .ask(ask)) == [
+        .permissionRequested(
+          AgentPermissionRequest(
+            id: "ask-1",
+            toolCallID: "toolu_1",
+            toolName: "Write",
+            detail: "/Users/dev/.ssh/authorized_keys",
+            alwaysAllowRules: ["Bash(npm test:*)", "Bash(git push:*)", "Write"]
           )
+        )
+      ]
+    )
+
+    let answer = try #require(translator.lines(for: .answerPermission(requestID: "ask-1", .allowAlways)).first)
+    let saved = WireJSON.parse(line: answer)?["response"]?["response"]?["updatedPermissions"]
+
+    #expect(saved == [suggestions[0], suggestions[2]])
+  }
+
+  @Test func aPermissionRequestForAToolWithNoKnownDetailShowsItsWholeInput() {
+    var translator = HeadlessTranslator()
+    let ask = ClaudeWireMessage.Ask(
+      requestID: "ask-1",
+      toolName: "mcp__mail__send",
+      toolCallID: nil,
+      input: ["to": "a", "count": .integer(2)],
+      suggestions: []
+    )
+
+    #expect(
+      translator.events(for: .ask(ask)) == [
+        .permissionRequested(
+          AgentPermissionRequest(id: "ask-1", toolName: "mcp__mail__send", detail: #"{"count":2,"to":"a"}"#)
         )
       ]
     )
   }
 
-  @Test func requestsAreNumberedInTheOrderTheyAreSent() throws {
+  @Test func startUpRemembersThePermissionModeSoTheSameModeIsNotReportedAgain() {
+    var translator = HeadlessTranslator()
+    let start = AgentSessionStart(permissionMode: "plan")
+
+    #expect(translator.events(for: .sessionStarted(start)) == [.started(start)])
+    #expect(translator.events(for: .permissionMode("plan")).isEmpty)
+  }
+
+  @Test func requestsAreNumberedInTheOrderTheyAreSent() {
     var translator = HeadlessTranslator()
 
-    let sent = (translator.openingLines() + translator.lines(for: .stop)).compactMap(WireJSON.parse)
+    let sent = (translator.openingLines() + translator.lines(for: .stopTurn)).compactMap(WireJSON.parse)
 
     #expect(sent.map { $0["request_id"]?.string } == ["mortise-1", "mortise-2", "mortise-3"])
     #expect(sent.map { $0["request"]?["subtype"]?.string } == ["initialize", "get_settings", "interrupt"])
@@ -65,10 +107,10 @@ struct HeadlessTranslatorTests {
 
   @Test func aSettingsReadThatRacesAModelChangeDoesNotBringTheOldModelBack() {
     var translator = HeadlessTranslator()
-    _ = translator.events(for: .reply(["applied": ["model": "claude-opus-5-5", "effort": "medium"]]))
+    _ = translator.events(for: .settingsApplied(model: "claude-opus-5-5", effort: "medium"))
 
-    let changed = translator.events(for: .reply(["model": "claude-haiku-5-5"]))
-    let staleRead = translator.events(for: .reply(["applied": ["model": "claude-opus-5-5", "effort": "low"]]))
+    let changed = translator.events(for: .modelSet("claude-haiku-5-5"))
+    let staleRead = translator.events(for: .settingsApplied(model: "claude-opus-5-5", effort: "low"))
 
     #expect(changed == [.modelChanged("claude-haiku-5-5")])
     #expect(staleRead == [.effortChanged("low")])
@@ -110,6 +152,6 @@ struct HeadlessTranslatorTests {
   @Test func endingTheSessionSendsNoLine() {
     var translator = HeadlessTranslator()
 
-    #expect(translator.lines(for: .end).isEmpty)
+    #expect(translator.lines(for: .endSession).isEmpty)
   }
 }

@@ -1,6 +1,6 @@
 public nonisolated enum AgentSessionCommand: Equatable, Sendable {
-  case send(String)
-  case stop
+  case message(String)
+  case stopTurn
   case answerPermission(requestID: String, AgentPermissionAnswer)
   case answerQuestion(requestID: String, AgentQuestionAnswer)
   case answerPlan(requestID: String, AgentPlanAnswer)
@@ -9,7 +9,7 @@ public nonisolated enum AgentSessionCommand: Equatable, Sendable {
   case setPermissionMode(String)
   case rename(String)
   case readUsage
-  case end
+  case endSession
 }
 
 public nonisolated enum AgentPermissionAnswer: Equatable, Sendable {
@@ -19,11 +19,12 @@ public nonisolated enum AgentPermissionAnswer: Equatable, Sendable {
 }
 
 public nonisolated enum AgentQuestionAnswer: Equatable, Sendable {
-  case answered([String: [String]])
+  case answered(optionLabelsByQuestion: [String: [String]])
   case declined
 }
 
 public nonisolated enum AgentPlanAnswer: Equatable, Sendable {
   case approved
-  case rejected(note: String?)
+  case revise(note: String)
+  case rejected
 }

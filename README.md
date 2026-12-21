@@ -364,31 +364,32 @@ Task {
   }
 }
 
-await session.send(.send("Why does the widget flicker?"))
+await session.send(.message("Why does the widget flicker?"))
 ```
 
+- **Start**: `started` carries the account, the models and commands on offer and the permission mode.
+- **Turns**: `statusChanged` says busy, needs input or idle. `toolStarted` and `toolEnded` bracket each tool
+  call, and `turnEnded` says completed, stopped or failed.
 - **Asks** arrive as `permissionRequested`, `questionAsked` and `planProposed`, each with a request id. Answer
   with `answerPermission`, `answerQuestion` or `answerPlan` and that id. `requestWithdrawn` means Claude Code
-  took the ask back, for example after `stop`.
+  took the ask back, for example after `stopTurn`. A permission request shows the whole command or path, and
+  every rule that `allowAlways` would save. `deny`, `declined` and `rejected` stop the turn; `revise(note:)`
+  lets Claude carry on with the note.
 - **Text** arrives as `replyText` with the text so far. The same id repeats until `isComplete`.
 - **Settings** change mid-session with `setModel`, `setEffort`, `setPermissionMode` and `rename`, and each comes
   back as an event. None is saved as the account's default. `modelChanged` carries the full model id, which is
   an `AgentModelChoice`'s `resolvedID`; its `id` is the short name `setModel` takes.
 - **Usage**: send `readUsage` and each plan window that has a figure comes back as `usageChanged`, with
-  `percentUsed` from 0 to 100. Claude Code also sends `usageChanged` by itself, with the window and reset time
-  but no figure, so keep the last figure shown. Not every plan has a 5-hour window.
+  `percentUsed` from 0 to 100. The session also reports `usageChanged` by itself, with the window and reset
+  time but no figure, so keep the last figure shown. Not every plan has a 5-hour window.
 - **Resuming** takes `.resumed(idOrName:)`, so a session can be picked up by its readable name.
 - **Accounts** are config folders. `configDirectory` picks one, and `nil` is the default `~/.claude`.
-- **Ending**: send `.end`, or stop reading `events` (cancel the task that reads them). The session does not
+- **Ending**: send `.endSession`, or stop reading `events` (cancel the task that reads them). The session does not
   outlive the app. `ended(.exited(status: 1))` is not a crash when the last turn was stopped or failed: Claude
   Code exits with 1 then.
 
 The session starts through the user's login shell, so Claude Code's tools see the same `PATH` as a terminal.
 `Examples/Tally` has a Headless window (Window menu) that runs one session with every ask as a card.
-
-The tests replay messages recorded from Claude Code 2.1.353 driven by a fake model
-(`Tests/ClaudeMortiseHeadlessTests/Fixtures`), and check that each line the engine sends is the line that
-release accepted.
 
 ## Writing commands
 
@@ -420,5 +421,7 @@ Publish the framework as a new release, then set `ghosttyKitRelease` and `ghostt
 gh release create ghostty-1.4.0-mortise.3 dist/GhosttyKit.xcframework.zip
 ```
 
-Run the tests with `swift test`. `ClaudeMortiseTerminal` has no test target here, because `swift test` cannot link
+Run the tests with `swift test`. The headless tests replay messages recorded from Claude Code 2.1.353 driven by
+a fake model (`Tests/ClaudeMortiseHeadlessTests/Fixtures`), and check that each line the engine sends is the
+line that release accepted. `ClaudeMortiseTerminal` has no test target here, because `swift test` cannot link
 the GhosttyKit framework; its tests run in Cmdr (`Modules/Features/Environments/Tests/GhosttyTerminalTests.swift`).

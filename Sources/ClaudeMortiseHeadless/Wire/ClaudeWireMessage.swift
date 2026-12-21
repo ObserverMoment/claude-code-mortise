@@ -10,6 +10,10 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
     var toolCallID: String?
     var input: WireJSON
     var suggestions: [WireJSON]
+
+    var suggestionsThatAlwaysAllow: [WireJSON] {
+      suggestions.filter { $0["type"]?.string == "addRules" && $0["behavior"]?.string == "allow" }
+    }
   }
 
   enum ContentBlock: Equatable, Sendable {
@@ -35,9 +39,12 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
     var text: String?
   }
 
-  case reply(WireJSON)
+  case sessionStarted(AgentSessionStart)
+  case settingsApplied(model: String?, effort: String?)
+  case modelSet(String)
   case ask(Ask)
   case askWithdrawn(requestID: String)
+  case unsupportedRequest(requestID: String)
   case sessionState(String)
   case permissionMode(String)
   case title(String)
@@ -54,7 +61,7 @@ nonisolated extension ClaudeWireMessage {
     guard let json = WireJSON.parse(line: line), let type = json["type"]?.string else { return nil }
 
     switch type {
-    case "control_response": return json["response"]?["response"].map(controlReply)
+    case "control_response": return json["response"]?["response"].flatMap(controlReply)
     case "control_request": return ask(in: json)
     case "control_cancel_request": return json["request_id"]?.string.map(ClaudeWireMessage.askWithdrawn)
     case "system": return systemMessage(in: json)
@@ -62,19 +69,17 @@ nonisolated extension ClaudeWireMessage {
     case "assistant": return assistant(in: json)
     case "user": return toolResults(in: json)
     case "result": return turnResult(in: json)
-    case "rate_limit_event": return usageLimitReached(in: json)
+    case "rate_limit_event": return usageWindowNotice(in: json)
     default: return nil
     }
   }
 
   private static func ask(in json: WireJSON) -> ClaudeWireMessage? {
-    guard let requestID = json["request_id"]?.string,
-      let request = json["request"],
-      request["subtype"]?.string == "can_use_tool",
-      let toolName = request["tool_name"]?.string
-    else {
-      wireLogger.warning("Claude Code sent a request with no answer here: \(json["request"]?.encodedLine ?? "")")
-      return nil
+    guard let requestID = json["request_id"]?.string, let request = json["request"] else { return nil }
+
+    guard request["subtype"]?.string == "can_use_tool", let toolName = request["tool_name"]?.string else {
+      wireLogger.warning("Claude Code sent a request this engine refuses: \(request["subtype"]?.string ?? "")")
+      return .unsupportedRequest(requestID: requestID)
     }
 
     return .ask(
@@ -152,15 +157,65 @@ nonisolated extension ClaudeWireMessage {
       TurnResult(
         isError: json["is_error"]?.bool == true,
         terminalReason: json["terminal_reason"]?.string,
-        text: json["result"]?.string
+        text: json["result"]?.string ?? errorText(in: json)
       )
     )
   }
 
-  private static func controlReply(_ reply: WireJSON) -> ClaudeWireMessage {
-    guard reply["rate_limits_available"] != nil else { return .reply(reply) }
+  private static func errorText(in result: WireJSON) -> String? {
+    let errors = (result["errors"]?.array ?? []).compactMap(\.string)
 
-    return .usageLimits(usageLimits(in: reply["rate_limits"]?.members ?? [:]))
+    return errors.isEmpty ? result["subtype"]?.string : errors.joined(separator: "\n")
+  }
+
+  private static func controlReply(_ reply: WireJSON) -> ClaudeWireMessage? {
+    if reply["commands"] != nil {
+      return .sessionStarted(sessionStart(in: reply))
+    }
+
+    if reply["rate_limits_available"] != nil {
+      return .usageLimits(usageLimits(in: reply["rate_limits"]?.members ?? [:]))
+    }
+
+    if let applied = reply["applied"] {
+      return .settingsApplied(model: applied["model"]?.string, effort: applied["effort"]?.string)
+    }
+
+    return reply["model"]?.string.map(ClaudeWireMessage.modelSet)
+  }
+
+  private static func sessionStart(in reply: WireJSON) -> AgentSessionStart {
+    AgentSessionStart(
+      permissionMode: reply["current_permission_mode"]?.string,
+      account: AgentAccount(
+        email: reply["account"]?["email"]?.string,
+        organization: reply["account"]?["organization"]?.string,
+        plan: reply["account"]?["subscriptionType"]?.string
+      ),
+      models: (reply["models"]?.array ?? []).compactMap(modelChoice),
+      commands: (reply["commands"]?.array ?? []).compactMap(commandChoice)
+    )
+  }
+
+  private static func modelChoice(_ model: WireJSON) -> AgentModelChoice? {
+    guard let id = model["value"]?.string else { return nil }
+
+    return AgentModelChoice(
+      id: id,
+      resolvedID: model["resolvedModel"]?.string,
+      name: model["displayName"]?.string ?? id,
+      effortLevels: (model["supportedEffortLevels"]?.array ?? []).compactMap(\.string)
+    )
+  }
+
+  private static func commandChoice(_ command: WireJSON) -> AgentCommandChoice? {
+    guard let name = command["name"]?.string else { return nil }
+
+    return AgentCommandChoice(
+      name: name,
+      summary: command["description"]?.string ?? "",
+      argumentHint: command["argumentHint"]?.string
+    )
   }
 
   private static func usageLimits(in windows: [String: WireJSON]) -> [AgentUsageLimit] {
@@ -179,7 +234,7 @@ nonisolated extension ClaudeWireMessage {
     try? Date(text.replacing(/\.\d+/, with: ""), strategy: .iso8601)
   }
 
-  private static func usageLimitReached(in json: WireJSON) -> ClaudeWireMessage? {
+  private static func usageWindowNotice(in json: WireJSON) -> ClaudeWireMessage? {
     guard let limit = json["rate_limit_info"], let window = limit["rateLimitType"]?.string else { return nil }
 
     return .usageLimits([

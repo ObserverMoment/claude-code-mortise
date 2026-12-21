@@ -105,18 +105,18 @@ public nonisolated struct AgentToolCall: Equatable, Sendable, Identifiable {
 public nonisolated struct AgentPermissionRequest: Equatable, Sendable, Identifiable {
   public var id: String
   public var toolCallID: String?
-  public var tool: String
+  public var toolName: String
   public var detail: String?
-  public var alwaysAllowRule: String?
+  public var alwaysAllowRules: [String]
 
   public init(
-    id: String, toolCallID: String? = nil, tool: String, detail: String? = nil, alwaysAllowRule: String? = nil
+    id: String, toolCallID: String? = nil, toolName: String, detail: String? = nil, alwaysAllowRules: [String] = []
   ) {
     self.id = id
     self.toolCallID = toolCallID
-    self.tool = tool
+    self.toolName = toolName
     self.detail = detail
-    self.alwaysAllowRule = alwaysAllowRule
+    self.alwaysAllowRules = alwaysAllowRules
   }
 }
 

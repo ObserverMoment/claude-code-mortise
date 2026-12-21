@@ -7,7 +7,7 @@ struct PermissionCard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text(request.tool).font(.headline)
+      Text(request.toolName).font(.headline)
 
       if let detail = request.detail {
         Text(detail)
@@ -18,9 +18,9 @@ struct PermissionCard: View {
       HStack {
         Button("Allow once") { answer(.allowOnce) }
 
-        if let rule = request.alwaysAllowRule {
+        if !request.alwaysAllowRules.isEmpty {
           Button("Always allow") { answer(.allowAlways) }
-            .help(rule)
+            .help(request.alwaysAllowRules.joined(separator: "\n"))
         }
 
         Button("Deny", role: .destructive) { answer(.deny) }
@@ -52,7 +52,7 @@ struct QuestionCard: View {
       }
 
       HStack {
-        Button("Answer") { answer(.answered(picks)) }
+        Button("Answer") { answer(.answered(optionLabelsByQuestion: picks)) }
           .disabled(request.questions.contains { picks[$0.question, default: []].isEmpty })
 
         Button("Decline", role: .destructive) { answer(.declined) }
@@ -96,7 +96,10 @@ struct PlanCard: View {
       HStack {
         Button("Approve") { answer(.approved) }
 
-        Button("Reject", role: .destructive) { answer(.rejected(note: note.isEmpty ? nil : note)) }
+        Button("Revise") { answer(.revise(note: note)) }
+          .disabled(note.isEmpty)
+
+        Button("Reject", role: .destructive) { answer(.rejected) }
       }
     }
     .headlessCard()

@@ -35,15 +35,23 @@ struct HeadlessLaunchTests {
 
     #expect(
       HeadlessLaunch.claudeCommand(for: launch)
-        == HeadlessLaunch.claudeThatSwapsJSONLines + ["--resume", "Fix the widget"]
+        == HeadlessLaunch.claudeThatSwapsJSONLines + ["--resume=Fix the widget"]
     )
   }
 
-  @Test func theAccountFolderAndExtrasAreSetAfterTheShellStartsUp() {
+  @Test func aResumeNameThatLooksLikeAFlagStaysTheName() {
+    let launch = AgentSessionLaunch(workingDirectory: Self.project, conversation: .resumed(idOrName: "--verbose"))
+
+    #expect(HeadlessLaunch.claudeCommand(for: launch).last == "--resume=--verbose")
+  }
+
+  @Test func theAccountFolderIsSetAfterTheShellStartsUpAndExtrasCannotChangeIt() {
     let launch = AgentSessionLaunch(
       workingDirectory: Self.project,
       configDirectory: URL(filePath: "/Users/dev/.claude-personal"),
-      extraEnvironment: ["CLAUDE_CODE_ENTRYPOINT": "tally", "CLAUDE_CODE_ENABLE_TODO_TOOLS": "0"]
+      extraEnvironment: [
+        "CLAUDE_CODE_ENTRYPOINT": "tally", "CLAUDE_CODE_ENABLE_TODO_TOOLS": "0", "CLAUDE_CONFIG_DIR": "/elsewhere",
+      ]
     )
 
     #expect(
@@ -80,7 +88,11 @@ struct HeadlessLaunchTests {
 
     #expect(shell.executable == URL(filePath: executable))
     #expect(
-      shell.arguments == ["-l", "-c", "[ -f \(startupFile) ] && . \(startupFile) >/dev/null 2>&1; exec \"$@\"", "--"]
+      shell.arguments == [
+        "-l", "-c",
+        "[ -f \(startupFile) ] && . \(startupFile) >/dev/null 2>&1 </dev/null; cd -- \"$1\" && shift && exec \"$@\"",
+        "--",
+      ]
     )
   }
 
@@ -103,6 +115,7 @@ struct HeadlessLaunchTests {
     #expect(
       process.arguments
         == HeadlessLaunch.shellThatLoadsTheUsersPath(userShell: "/bin/zsh").arguments
+        + ["/tmp/project"]
         + HeadlessLaunch.variablesSetAfterTheShellStartsUp(for: launch)
         + HeadlessLaunch.claudeCommand(for: launch)
     )

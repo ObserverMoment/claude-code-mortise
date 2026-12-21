@@ -16,7 +16,7 @@ nonisolated enum HeadlessLaunch {
     "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
   ]
 
-  static let accountVariable = "CLAUDE_CONFIG_DIR"
+  static let configDirectoryVariable = "CLAUDE_CONFIG_DIR"
   static let prefixOfVariablesLeftByAClaudeSession = "CLAUDE"
   static let startupFilesByShell = ["zsh": "~/.zshrc", "bash": "~/.bashrc"]
   static let fallbackShell = (path: "/bin/zsh", startupFile: "~/.zshrc")
@@ -28,7 +28,10 @@ nonisolated enum HeadlessLaunch {
 
     return LineProcessLaunch(
       executable: shell.executable,
-      arguments: shell.arguments + variablesSetAfterTheShellStartsUp(for: launch) + claudeCommand(for: launch),
+      arguments: shell.arguments
+        + [launch.workingDirectory.path(percentEncoded: false)]
+        + variablesSetAfterTheShellStartsUp(for: launch)
+        + claudeCommand(for: launch),
       environment: inheritedEnvironment.filter { !$0.key.hasPrefix(prefixOfVariablesLeftByAClaudeSession) },
       workingDirectory: launch.workingDirectory
     )
@@ -39,17 +42,21 @@ nonisolated enum HeadlessLaunch {
       startupFilesByShell[URL(filePath: shell).lastPathComponent].map { (path: shell, startupFile: $0) }
     }
     let shell = knownShell ?? fallbackShell
-    let script = "[ -f \(shell.startupFile) ] && . \(shell.startupFile) >/dev/null 2>&1; exec \"$@\""
+    let loadStartupFile = "[ -f \(shell.startupFile) ] && . \(shell.startupFile) >/dev/null 2>&1 </dev/null"
 
-    return (URL(filePath: shell.path), ["-l", "-c", script, "--"])
+    return (URL(filePath: shell.path), ["-l", "-c", "\(loadStartupFile); \(runCommandInFolder)", "--"])
   }
+
+  // A startup file may change folder, so the shell returns to the session's folder, its first argument.
+  static let runCommandInFolder = #"cd -- "$1" && shift && exec "$@""#
 
   // A startup file may export its own account folder, so the launch's variables are set after it has run.
   static func variablesSetAfterTheShellStartsUp(for launch: AgentSessionLaunch) -> [String] {
     let account =
-      launch.configDirectory.map { ["\(accountVariable)=\($0.path(percentEncoded: false))"] }
-      ?? ["-u", accountVariable]
+      launch.configDirectory.map { ["\(configDirectoryVariable)=\($0.path(percentEncoded: false))"] }
+      ?? ["-u", configDirectoryVariable]
     let variables = settingsTheEngineNeeds.merging(launch.extraEnvironment) { _, extra in extra }
+      .filter { $0.key != configDirectoryVariable }
 
     return ["/usr/bin/env"] + account + variables.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
   }
@@ -69,7 +76,7 @@ nonisolated enum HeadlessLaunch {
   private static func conversationArguments(_ conversation: AgentSessionLaunch.Conversation) -> [String] {
     switch conversation {
     case .new(let id): ["--session-id", id.uuidString.lowercased()]
-    case .resumed(let idOrName): ["--resume", idOrName]
+    case .resumed(let idOrName): ["--resume=\(idOrName)"]
     }
   }
 

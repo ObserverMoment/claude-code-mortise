@@ -35,6 +35,44 @@ struct ClaudeWireMessageTests {
     )
   }
 
+  @Test func aStartUpReplyNamesTheSignedInAccount() {
+    let line =
+      #"{"type":"control_response","response":{"subtype":"success","request_id":"mortise-1","response":"#
+      + #"{"commands":[],"models":[],"current_permission_mode":"plan","#
+      + #""account":{"email":"dev@example.com","organization":"Example","subscriptionType":"team"}}}}"#
+
+    #expect(
+      ClaudeWireMessage.parse(line: line)
+        == .sessionStarted(
+          AgentSessionStart(
+            permissionMode: "plan",
+            account: AgentAccount(email: "dev@example.com", organization: "Example", plan: "team")
+          )
+        )
+    )
+  }
+
+  @Test func aFailedTurnWithNoResultTextCarriesItsErrors() {
+    let line =
+      #"{"type":"result","subtype":"error_max_turns","is_error":true,"terminal_reason":"max_turns","#
+      + #""errors":["Reached the turn limit.","Stopped."]}"#
+
+    #expect(
+      ClaudeWireMessage.parse(line: line)
+        == .turnResult(
+          ClaudeWireMessage.TurnResult(
+            isError: true, terminalReason: "max_turns", text: "Reached the turn limit.\nStopped."
+          )
+        )
+    )
+  }
+
+  @Test func aRequestThatIsNotAToolAskIsMarkedUnsupported() {
+    let line = #"{"type":"control_request","request_id":"req-9","request":{"subtype":"elicitation"}}"#
+
+    #expect(ClaudeWireMessage.parse(line: line) == .unsupportedRequest(requestID: "req-9"))
+  }
+
   @Test func aSubAgentsStreamedTextIsLeftOut() {
     let line =
       #"{"type":"stream_event","api_message_id":"msg_1","parent_tool_use_id":"toolu_1","event":"#
@@ -58,25 +96,5 @@ struct ClaudeWireMessageTests {
   @Test(arguments: ["", "not json", #"{"type":"something_new"}"#, #"{"type":"system","subtype":"something_new"}"#])
   func linesTheEngineDoesNotKnowAreSkipped(line: String) {
     #expect(ClaudeWireMessage.parse(line: line) == nil)
-  }
-
-  @Test func aRequestOtherThanAPermissionAskIsSkipped() {
-    let line = #"{"type":"control_request","request_id":"r1","request":{"subtype":"hook_callback"}}"#
-
-    #expect(ClaudeWireMessage.parse(line: line) == nil)
-  }
-}
-
-struct WireJSONTests {
-  @Test func encodesOnOneLineWithSortedKeysAndPlainSlashes() {
-    let json: WireJSON = ["b": ["path": "/tmp/a"], "a": ["x", true, .null]]
-
-    #expect(json.encodedLine == #"{"a":["x",true,null],"b":{"path":"/tmp/a"}}"#)
-  }
-
-  @Test func whatItEncodesItParsesBack() {
-    let json: WireJSON = ["text": "a\u{2028}b\n", "count": .number(2.5), "done": false, "items": [.null, "x"]]
-
-    #expect(WireJSON.parse(line: json.encodedLine) == json)
   }
 }

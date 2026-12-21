@@ -5,10 +5,10 @@ nonisolated struct HeadlessTranslator: Sendable {
   static let declinedQuestion = "The user declined to answer."
   static let rejectedPlan = "The user wants to keep planning."
 
-  private var sentRequestCount = 0
-  private var openAsks: [String: ClaudeWireMessage.Ask] = [:]
-  private var streamedText: [String: String] = [:]
-  private var unfinishedReplyIDs: [String: [String]] = [:]
+  private var sentControlRequestCount = 0
+  private var openAsksByRequestID: [String: ClaudeWireMessage.Ask] = [:]
+  private var streamedTextByReplyID: [String: String] = [:]
+  private var unfinishedReplyIDsByMessageID: [String: [String]] = [:]
   private var unstreamedReplyCount = 0
   private var unannouncedCallIDs: Set<String> = []
   private var model: String?
@@ -18,15 +18,15 @@ nonisolated struct HeadlessTranslator: Sendable {
 
 nonisolated extension HeadlessTranslator {
   mutating func openingLines() -> [String] {
-    [request(ClaudeWireLine.initialize), request(ClaudeWireLine.readSettings)]
+    [controlRequest(ClaudeWireLine.initialize), controlRequest(ClaudeWireLine.readSettings)]
   }
 
   mutating func lines(for command: AgentSessionCommand) -> [String] {
     switch command {
-    case .send(let text):
+    case .message(let text):
       [ClaudeWireLine.userMessage(text)]
-    case .stop:
-      [request(ClaudeWireLine.interrupt)]
+    case .stopTurn:
+      [controlRequest(ClaudeWireLine.interrupt)]
     case .answerPermission(let requestID, let answer):
       answerLines(to: requestID) { Self.permissionAnswer(answer, to: $0) }
     case .answerQuestion(let requestID, let answer):
@@ -34,30 +34,30 @@ nonisolated extension HeadlessTranslator {
     case .answerPlan(let requestID, let answer):
       answerLines(to: requestID) { Self.planAnswer(answer, to: $0) }
     case .setModel(let model):
-      [request(ClaudeWireLine.setModel(model))]
+      [controlRequest(ClaudeWireLine.setModel(model))]
     case .setEffort(let effort):
-      [request(ClaudeWireLine.setEffort(effort)), request(ClaudeWireLine.readSettings)]
+      [controlRequest(ClaudeWireLine.setEffort(effort)), controlRequest(ClaudeWireLine.readSettings)]
     case .setPermissionMode(let mode):
-      [request(ClaudeWireLine.setPermissionMode(mode))]
+      [controlRequest(ClaudeWireLine.setPermissionMode(mode))]
     case .rename(let title):
-      [request(ClaudeWireLine.rename(title))]
+      [controlRequest(ClaudeWireLine.rename(title))]
     case .readUsage:
-      [request(ClaudeWireLine.readUsage)]
-    case .end:
+      [controlRequest(ClaudeWireLine.readUsage)]
+    case .endSession:
       []
     }
   }
 
-  private mutating func request(_ request: WireJSON) -> String {
-    sentRequestCount += 1
+  private mutating func controlRequest(_ request: WireJSON) -> String {
+    sentControlRequestCount += 1
 
-    return ClaudeWireLine.request(id: "mortise-\(sentRequestCount)", request)
+    return ClaudeWireLine.request(id: "mortise-\(sentControlRequestCount)", request)
   }
 
   private mutating func answerLines(
     to requestID: String, answer: (ClaudeWireMessage.Ask) -> WireJSON
   ) -> [String] {
-    guard let ask = openAsks.removeValue(forKey: requestID) else { return [] }
+    guard let ask = openAsksByRequestID.removeValue(forKey: requestID) else { return [] }
 
     return [ClaudeWireLine.answer(requestID: requestID, answer(ask))]
   }
@@ -67,7 +67,7 @@ nonisolated extension HeadlessTranslator {
     case .allowOnce:
       allowing(ask.input)
     case .allowAlways:
-      allowing(ask.input).adding(.array(ask.suggestions.filter(isAllowRule)), forKey: "updatedPermissions")
+      allowing(ask.input).adding(.array(ask.suggestionsThatAlwaysAllow), forKey: "updatedPermissions")
     case .deny:
       denying(denialThatStopsTheTurn, stopsTheTurn: true)
     }
@@ -75,8 +75,8 @@ nonisolated extension HeadlessTranslator {
 
   private static func questionAnswer(_ answer: AgentQuestionAnswer, to ask: ClaudeWireMessage.Ask) -> WireJSON {
     switch answer {
-    case .answered(let picks):
-      allowing(ask.input.adding(.object(picks.mapValues { .string($0.joined(separator: ", ")) }), forKey: "answers"))
+    case .answered(let optionLabelsByQuestion):
+      allowing(ask.input.adding(.object(optionLabelsByQuestion.mapValues(answerText)), forKey: "answers"))
     case .declined:
       denying(declinedQuestion, stopsTheTurn: true)
     }
@@ -85,9 +85,13 @@ nonisolated extension HeadlessTranslator {
   private static func planAnswer(_ answer: AgentPlanAnswer, to ask: ClaudeWireMessage.Ask) -> WireJSON {
     switch answer {
     case .approved: allowing(ask.input)
-    case .rejected(note: .some(let note)): denying(note, stopsTheTurn: false)
-    case .rejected(note: .none): denying(rejectedPlan, stopsTheTurn: true)
+    case .revise(let note): denying(note, stopsTheTurn: false)
+    case .rejected: denying(rejectedPlan, stopsTheTurn: true)
     }
+  }
+
+  private static func answerText(_ optionLabels: [String]) -> WireJSON {
+    .string(optionLabels.joined(separator: ", "))
   }
 
   private static func allowing(_ input: WireJSON) -> WireJSON {
@@ -97,33 +101,27 @@ nonisolated extension HeadlessTranslator {
   private static func denying(_ message: String, stopsTheTurn: Bool) -> WireJSON {
     ["behavior": "deny", "message": .string(message), "interrupt": .bool(stopsTheTurn)]
   }
-
-  private static func isAllowRule(_ suggestion: WireJSON) -> Bool {
-    suggestion["type"]?.string == "addRules" && suggestion["behavior"]?.string == "allow"
-  }
 }
 
 nonisolated extension HeadlessTranslator {
   mutating func events(for message: ClaudeWireMessage) -> [AgentSessionEvent] {
     switch message {
-    case .reply(let reply):
-      return replyEvents(reply)
+    case .sessionStarted, .settingsApplied, .modelSet, .permissionMode, .turnOpened:
+      return settingEvents(for: message)
     case .ask(let ask):
-      openAsks[ask.requestID] = ask
+      openAsksByRequestID[ask.requestID] = ask
       return [Self.askEvent(ask)]
     case .askWithdrawn(let requestID):
-      openAsks[requestID] = nil
+      openAsksByRequestID[requestID] = nil
       return [.requestWithdrawn(requestID: requestID)]
+    case .unsupportedRequest:
+      return []
     case .sessionState(let state):
       guard let status = Self.status(forSessionState: state) else { return [] }
 
       return [.statusChanged(status)]
-    case .permissionMode(let mode):
-      return change(\.permissionMode, to: mode, event: AgentSessionEvent.permissionModeChanged)
     case .title(let title):
       return [.renamed(title)]
-    case .turnOpened(let model):
-      return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
     case .textDelta(let messageID, let blockIndex, let text):
       return [streamedReply(messageID: messageID, blockIndex: blockIndex, adding: text)]
     case .assistant(let assistant):
@@ -139,21 +137,23 @@ nonisolated extension HeadlessTranslator {
     }
   }
 
-  private mutating func replyEvents(_ reply: WireJSON) -> [AgentSessionEvent] {
-    if reply["commands"] != nil {
-      permissionMode = reply["current_permission_mode"]?.string
-
-      return [.started(Self.sessionStart(in: reply, permissionMode: permissionMode))]
-    }
-
-    if let applied = reply["applied"] {
-      let startingModel = model == nil ? applied["model"]?.string : nil
+  private mutating func settingEvents(for message: ClaudeWireMessage) -> [AgentSessionEvent] {
+    switch message {
+    case .sessionStarted(let start):
+      permissionMode = start.permissionMode
+      return [.started(start)]
+    case .settingsApplied(let appliedModel, let effort):
+      let startingModel = model == nil ? appliedModel : nil
 
       return change(\.model, to: startingModel, event: AgentSessionEvent.modelChanged)
-        + change(\.effort, to: applied["effort"]?.string, event: AgentSessionEvent.effortChanged)
+        + change(\.effort, to: effort, event: AgentSessionEvent.effortChanged)
+    case .modelSet(let model), .turnOpened(let model):
+      return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
+    case .permissionMode(let mode):
+      return change(\.permissionMode, to: mode, event: AgentSessionEvent.permissionModeChanged)
+    default:
+      return []
     }
-
-    return change(\.model, to: reply["model"]?.string, event: AgentSessionEvent.modelChanged)
   }
 
   private mutating func change(
@@ -171,12 +171,12 @@ nonisolated extension HeadlessTranslator {
   private mutating func streamedReply(messageID: String, blockIndex: Int, adding text: String) -> AgentSessionEvent {
     let replyID = "\(messageID)/\(blockIndex)"
 
-    if streamedText[replyID] == nil {
-      unfinishedReplyIDs[messageID, default: []].append(replyID)
+    if streamedTextByReplyID[replyID] == nil {
+      unfinishedReplyIDsByMessageID[messageID, default: []].append(replyID)
     }
 
-    let textSoFar = (streamedText[replyID] ?? "") + text
-    streamedText[replyID] = textSoFar
+    let textSoFar = (streamedTextByReplyID[replyID] ?? "") + text
+    streamedTextByReplyID[replyID] = textSoFar
 
     return .replyText(AgentReplyText(id: replyID, text: textSoFar, isComplete: false))
   }
@@ -191,7 +191,7 @@ nonisolated extension HeadlessTranslator {
       case .text(let text):
         guard assistant.subagentID == nil else { continue }
 
-        events.append(.replyText(AgentReplyText(id: finishedReplyID(in: assistant), text: text, isComplete: true)))
+        events.append(.replyText(AgentReplyText(id: takeReplyID(finishing: assistant), text: text, isComplete: true)))
       case .toolUse(let id, let name, _) where AgentPresenceOSC.unannouncedTools.contains(name):
         unannouncedCallIDs.insert(id)
       case .toolUse(let id, let name, let input):
@@ -206,62 +206,28 @@ nonisolated extension HeadlessTranslator {
     return events
   }
 
-  private mutating func finishedReplyID(in assistant: ClaudeWireMessage.Assistant) -> String {
-    guard let streamedID = unfinishedReplyIDs[assistant.messageID]?.first else {
+  private mutating func takeReplyID(finishing assistant: ClaudeWireMessage.Assistant) -> String {
+    guard let streamedID = unfinishedReplyIDsByMessageID[assistant.messageID]?.first else {
       unstreamedReplyCount += 1
 
       return "\(assistant.messageID)/unstreamed-\(unstreamedReplyCount)"
     }
 
-    unfinishedReplyIDs[assistant.messageID]?.removeFirst()
-    streamedText[streamedID] = nil
+    unfinishedReplyIDsByMessageID[assistant.messageID]?.removeFirst()
+    streamedTextByReplyID[streamedID] = nil
 
     return streamedID
   }
 
   private mutating func forgetTurn() {
-    streamedText = [:]
-    unfinishedReplyIDs = [:]
+    streamedTextByReplyID = [:]
+    unfinishedReplyIDsByMessageID = [:]
     unstreamedReplyCount = 0
     unannouncedCallIDs = []
   }
 }
 
 nonisolated extension HeadlessTranslator {
-  private static func sessionStart(in reply: WireJSON, permissionMode: String?) -> AgentSessionStart {
-    AgentSessionStart(
-      permissionMode: permissionMode,
-      account: AgentAccount(
-        email: reply["account"]?["email"]?.string,
-        organization: reply["account"]?["organization"]?.string,
-        plan: reply["account"]?["subscriptionType"]?.string
-      ),
-      models: (reply["models"]?.array ?? []).compactMap(modelChoice),
-      commands: (reply["commands"]?.array ?? []).compactMap(commandChoice)
-    )
-  }
-
-  private static func modelChoice(_ model: WireJSON) -> AgentModelChoice? {
-    guard let id = model["value"]?.string else { return nil }
-
-    return AgentModelChoice(
-      id: id,
-      resolvedID: model["resolvedModel"]?.string,
-      name: model["displayName"]?.string ?? id,
-      effortLevels: (model["supportedEffortLevels"]?.array ?? []).compactMap(\.string)
-    )
-  }
-
-  private static func commandChoice(_ command: WireJSON) -> AgentCommandChoice? {
-    guard let name = command["name"]?.string else { return nil }
-
-    return AgentCommandChoice(
-      name: name,
-      summary: command["description"]?.string ?? "",
-      argumentHint: command["argumentHint"]?.string
-    )
-  }
-
   private static func askEvent(_ ask: ClaudeWireMessage.Ask) -> AgentSessionEvent {
     switch ask.toolName {
     case AgentPresenceOSC.questionToolName:
@@ -275,9 +241,9 @@ nonisolated extension HeadlessTranslator {
         AgentPermissionRequest(
           id: ask.requestID,
           toolCallID: ask.toolCallID,
-          tool: ask.toolName,
-          detail: detail(of: ask.input),
-          alwaysAllowRule: ask.suggestions.first(where: isAllowRule).flatMap(ruleSummary)
+          toolName: ask.toolName,
+          detail: permissionDetail(of: ask.input),
+          alwaysAllowRules: ask.suggestionsThatAlwaysAllow.flatMap(ruleSummaries)
         )
       )
     }
@@ -294,10 +260,19 @@ nonisolated extension HeadlessTranslator {
     )
   }
 
-  private static func ruleSummary(_ suggestion: WireJSON) -> String? {
-    guard let rule = suggestion["rules"]?.array?.first, let tool = rule["toolName"]?.string else { return nil }
+  private static func ruleSummaries(_ suggestion: WireJSON) -> [String] {
+    (suggestion["rules"]?.array ?? []).map { rule in
+      let toolName = rule["toolName"]?.string ?? ""
 
-    return rule["ruleContent"]?.string.map { "\(tool)(\($0))" } ?? tool
+      return rule["ruleContent"]?.string.map { "\(toolName)(\($0))" } ?? toolName
+    }
+  }
+
+  private static func permissionDetail(of input: WireJSON) -> String? {
+    let members = input.members ?? [:]
+    let wholeInput = members.isEmpty ? nil : input.encodedLine
+
+    return AgentPresenceOSC.permissionDetail(in: members.compactMapValues(\.string)) ?? wholeInput
   }
 
   private static func detail(of input: WireJSON) -> String? {

@@ -3,6 +3,7 @@ import Foundation
 nonisolated enum WireJSON: Equatable, Sendable {
   case null
   case bool(Bool)
+  case integer(Int64)
   case number(Double)
   case string(String)
   case array([WireJSON])
@@ -36,9 +37,11 @@ nonisolated extension WireJSON {
   }
 
   var number: Double? {
-    guard case .number(let value) = self else { return nil }
-
-    return value
+    switch self {
+    case .integer(let value): Double(value)
+    case .number(let value): value
+    default: nil
+    }
   }
 
   var bool: Bool? {
@@ -75,6 +78,8 @@ nonisolated extension WireJSON: Codable {
       self = .null
     } else if let bool = try? container.decode(Bool.self) {
       self = .bool(bool)
+    } else if let integer = try? container.decode(Int64.self) {
+      self = .integer(integer)
     } else if let number = try? container.decode(Double.self) {
       self = .number(number)
     } else if let string = try? container.decode(String.self) {
@@ -92,6 +97,7 @@ nonisolated extension WireJSON: Codable {
     switch self {
     case .null: try container.encodeNil()
     case .bool(let bool): try container.encode(bool)
+    case .integer(let integer): try container.encode(integer)
     case .number(let number): try container.encode(number)
     case .string(let string): try container.encode(string)
     case .array(let elements): try container.encode(elements)
