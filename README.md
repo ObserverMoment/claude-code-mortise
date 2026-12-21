@@ -370,6 +370,15 @@ await session.send(.message("Why does the widget flicker?"))
 - **Start**: `started` carries the account, the models and commands on offer and the permission mode.
 - **Turns**: `statusChanged` says busy, needs input or idle. `toolStarted` and `toolEnded` bracket each tool
   call, and `turnEnded` says completed, stopped or failed.
+- **Images** ride with a message: `.message("What is this?", images: [AgentImage(mediaType: "image/png", data: png)])`.
+  Claude Code shrinks an image that is too large for the model.
+- **Taking a message back**: `takeBackMessage` stops the running turn and, when Claude had not replied yet, cuts
+  the message that opened it from the conversation, as Esc does in a terminal. After a reply has started, the
+  message stays and only the turn stops.
+- **To-do list**: `toDoChanged` carries one line of JSON each time a to-do tool succeeds: a `TodoWrite` or
+  `TaskUpdate` call's input, or the task a `TaskCreate` call saved (`{"task":{"id":…,"subject":…}}`).
+- **Sub-agents**: `subagentStarted` and `subagentEnded` bracket each sub-agent. A tool call it makes names it in
+  `subagentID`, and its own words stay out of `replyText`.
 - **Asks** arrive as `permissionRequested`, `questionAsked` and `planProposed`, each with a request id. Answer
   with `answerPermission`, `answerQuestion` or `answerPlan` and that id. `requestWithdrawn` means Claude Code
   took the ask back, for example after `stopTurn`. A permission request shows the whole command or path, and
@@ -389,6 +398,22 @@ await session.send(.message("Why does the widget flicker?"))
   Code exits with 1 then.
 
 The session starts through the user's login shell, so Claude Code's tools see the same `PATH` as a terminal.
+
+To give a headless session the app's command and skill, write a second plugin with no terminal hooks and launch
+with its environment and the app's tool folder, which goes first on `PATH`:
+
+```swift
+try MortisePlugin(app: .host, skill: markdown, for: .headless).write()
+
+AgentSessionLaunch(
+  workingDirectory: repository,
+  extraEnvironment: MortiseApp.host.headlessSessionEnvironment(socketPath: server.socketPath),
+  toolDirectory: MortiseApp.host.toolDirectory
+)
+```
+
+Hooks passed as `extraHooks` still run there. They must print rather than signal: there is no terminal to write to.
+
 `Examples/Tally` has a Headless window (Window menu) that runs one session with every ask as a card.
 
 ## Writing commands

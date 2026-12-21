@@ -1,4 +1,5 @@
 import ClaudeMortise
+import Foundation
 import Testing
 
 @testable import ClaudeMortiseHeadless
@@ -250,21 +251,82 @@ struct HeadlessRecordingTests {
     )
   }
 
-  @Test func aSubAgentsOwnWordsStayOutOfTheConversation() throws {
+  @Test func aSubAgentIsReportedFromItsStartToItsEndAndItsOwnWordsStayOutOfTheConversation() throws {
     let events = try Recording(named: "agent").eventsWhenTheEngineSends([.message("SCENARIO:agent go")])
 
     #expect(
       events.afterStartUp.withoutTextStillStreaming == [
         .statusChanged(.busy),
         .toolStarted(AgentToolCall(id: "toolu_fixture_12", name: "Task", detail: "Sub job")),
+        .subagentStarted(AgentSubagent(id: "a2a5fa477ccab4929", type: "general-purpose")),
         .toolEnded(callID: "toolu_fixture_12", succeeded: true),
         .replyText(AgentReplyText(id: "msg_fixture_24/0", text: "All done. ", isComplete: true)),
         .turnEnded(.completed),
+        .subagentEnded(id: "a2a5fa477ccab4929"),
         .replyText(AgentReplyText(id: "msg_fixture_26/0", text: "ok ", isComplete: true)),
         .turnEnded(.completed),
         .statusChanged(.idle),
       ]
     )
+  }
+
+  @Test func aNewTaskIsReportedAsClaudeCodeSavedItAndAChangeAsItWasAskedFor() throws {
+    let events = try Recording(named: "taskupdate").eventsWhenTheEngineSends([.message("SCENARIO:taskupdate go")])
+
+    #expect(
+      events.compactMap(\.toDoReport) == [
+        ["task": ["id": "1", "subject": "First job", "description": "Do the first job"]],
+        ["taskId": "1", "status": "in_progress"],
+      ]
+    )
+    #expect(
+      events.filter(\.isToolEvent) == [
+        .toolStarted(AgentToolCall(id: "toolu_fixture_04", name: "TaskCreate", detail: "Do the first job")),
+        .toolEnded(callID: "toolu_fixture_04", succeeded: true),
+        .toolStarted(AgentToolCall(id: "toolu_fixture_05", name: "TaskUpdate")),
+        .toolEnded(callID: "toolu_fixture_05", succeeded: true),
+      ]
+    )
+  }
+
+  @Test func aToDoListClaudeCodeRefusedToWriteIsNotReported() throws {
+    let events = try Recording(named: "todo").eventsWhenTheEngineSends([.message("SCENARIO:todo go")])
+
+    #expect(events.compactMap(\.toDoReport).isEmpty)
+    #expect(events.contains(.toolEnded(callID: "toolu_fixture_01", succeeded: false)))
+  }
+
+  @Test func anImageGoesToClaudeBesideTheWords() throws {
+    let pixel = try #require(
+      Data(
+        base64Encoded:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+      )
+    )
+
+    let events = try Recording(named: "image").eventsWhenTheEngineSends([
+      .message("SCENARIO:text what is in this picture", images: [AgentImage(mediaType: "image/png", data: pixel)])
+    ])
+
+    #expect(events.last(where: \.isTurnEnd) == .turnEnded(.completed))
+  }
+
+  @Test func takingBackAMessageBeforeAnyReplyStopsItsTurnThenCutsItFromTheConversation() throws {
+    let events = try Recording(named: "takeback").eventsWhenTheEngineSends([
+      .message("SCENARIO:text the first turn"), .message("SCENARIO:stall please"), .takeBackMessage,
+      .message("SCENARIO:text after the take-back"),
+    ])
+
+    #expect(events.filter(\.isTurnEnd) == [.turnEnded(.completed), .turnEnded(.stopped), .turnEnded(.completed)])
+  }
+
+  @Test func takingBackAMessageClaudeAlreadyAnsweredStillLetsTheNextMessageRun() throws {
+    let events = try Recording(named: "takeback-answered").eventsWhenTheEngineSends([
+      .message("SCENARIO:text the first turn"), .message("SCENARIO:slow please"), .takeBackMessage,
+      .message("SCENARIO:text after the take-back"),
+    ])
+
+    #expect(events.filter(\.isTurnEnd) == [.turnEnded(.completed), .turnEnded(.stopped), .turnEnded(.completed)])
   }
 
   @Test func anAPIErrorFailsTheTurnWithClaudeCodesMessage() throws {
@@ -377,5 +439,15 @@ extension AgentSessionEvent {
     case .toolStarted, .toolEnded: true
     default: false
     }
+  }
+
+  var isTurnEnd: Bool {
+    if case .turnEnded = self { true } else { false }
+  }
+
+  var toDoReport: WireJSON? {
+    guard case .toDoChanged(let reportJSON) = self else { return nil }
+
+    return WireJSON.parse(line: reportJSON)
   }
 }

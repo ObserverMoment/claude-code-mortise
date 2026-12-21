@@ -14,6 +14,7 @@ struct HeadlessSessionTests {
   }
 
   static let launch = AgentSessionLaunch(workingDirectory: URL(filePath: "/tmp/project"), model: "claude-haiku-5-5")
+  static let messageID = "11111111-1111-4111-8111-111111111111"
   static let completedTurn = #"{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed"}"#
 
   static func harness() -> Harness {
@@ -34,7 +35,9 @@ struct HeadlessSessionTests {
     }
 
     return Harness(
-      session: .headless(launch, processes: processes, inheritedEnvironment: ["SHELL": "/bin/bash"]),
+      session: .headless(
+        launch, processes: processes, inheritedEnvironment: ["SHELL": "/bin/bash"], makeMessageID: { messageID }
+      ),
       claudeSays: claudeSays,
       written: written,
       terminated: terminated,
@@ -63,8 +66,22 @@ struct HeadlessSessionTests {
     harness.claudeSays.yield(.line("not a line the engine knows"))
     harness.claudeSays.yield(.line(Self.completedTurn))
 
-    #expect(await written.next() == ClaudeWireLine.userMessage("Hello"))
+    #expect(await written.next() == ClaudeWireLine.userMessage("Hello", images: [], id: Self.messageID))
     #expect(await events.next() == .turnEnded(.completed))
+  }
+
+  @Test func aTakenBackMessageIsCutOnceItsStoppedTurnHasEnded() async {
+    let harness = Self.harness()
+    var written = harness.written.dropFirst(3).makeAsyncIterator()
+
+    await harness.session.send(.message("Hello"))
+    await harness.session.send(.takeBackMessage)
+    harness.claudeSays.yield(.line(Self.completedTurn))
+
+    #expect(await written.next().flatMap(WireJSON.parse)?["request"] == ClaudeWireLine.interrupt)
+    #expect(
+      await written.next().flatMap(WireJSON.parse)?["request"] == ClaudeWireLine.takeBack(messageID: Self.messageID)
+    )
   }
 
   @Test func aRequestTheEngineCannotServeIsRefusedSoClaudeCarriesOn() async {

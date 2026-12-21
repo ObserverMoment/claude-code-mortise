@@ -29,7 +29,7 @@ nonisolated enum HeadlessLaunch {
     return LineProcessLaunch(
       executable: shell.executable,
       arguments: shell.arguments
-        + [launch.workingDirectory.path(percentEncoded: false)]
+        + [launch.workingDirectory.path(percentEncoded: false), toolSearchPath(for: launch)]
         + variablesSetAfterTheShellStartsUp(for: launch)
         + claudeCommand(for: launch),
       environment: inheritedEnvironment.filter { !$0.key.hasPrefix(prefixOfVariablesLeftByAClaudeSession) },
@@ -47,8 +47,16 @@ nonisolated enum HeadlessLaunch {
     return (URL(filePath: shell.path), ["-l", "-c", "\(loadStartupFile); \(runCommandInFolder)", "--"])
   }
 
-  // A startup file may change folder, so the shell returns to the session's folder, its first argument.
-  static let runCommandInFolder = #"builtin cd -- "$1" >/dev/null && shift && exec "$@""#
+  // A startup file may change folder and PATH, so the folder ($1) and the app's tools ($2) are set after it.
+  static let runCommandInFolder = #"builtin cd -- "$1" >/dev/null && PATH="${2:+$2:}$PATH" && shift 2 && exec "$@""#
+
+  static func toolSearchPath(for launch: AgentSessionLaunch) -> String {
+    guard let toolDirectory = launch.toolDirectory else { return "" }
+
+    let path = toolDirectory.path(percentEncoded: false)
+
+    return path.hasSuffix("/") ? String(path.dropLast()) : path
+  }
 
   // A startup file may export its own account folder, so the launch's variables are set after it has run.
   static func variablesSetAfterTheShellStartsUp(for launch: AgentSessionLaunch) -> [String] {

@@ -45,6 +45,7 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   struct ToolResult: Equatable, Sendable {
     var callID: String
     var isError: Bool
+    var report: WireJSON?
   }
 
   struct TurnResult: Equatable, Sendable {
@@ -66,6 +67,8 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   case textDelta(messageID: String, blockIndex: Int, text: String)
   case assistant(Assistant)
   case toolResults([ToolResult])
+  case subagentStarted(AgentSubagent)
+  case taskEnded(id: String)
   case turnResult(TurnResult)
   case usageLimits([AgentUsageLimit])
 }
@@ -113,8 +116,18 @@ nonisolated extension ClaudeWireMessage {
     case "session_state_changed": json["state"]?.string.map(ClaudeWireMessage.sessionState)
     case "status": json["permissionMode"]?.string.map(ClaudeWireMessage.permissionMode)
     case "session_title_changed": json["title"]?.string.map(ClaudeWireMessage.title)
+    case "task_started": subagentStarted(in: json)
+    case "task_notification": json["task_id"]?.string.map(ClaudeWireMessage.taskEnded)
     default: nil
     }
+  }
+
+  private static let subagentTaskType = "local_agent"
+
+  private static func subagentStarted(in json: WireJSON) -> ClaudeWireMessage? {
+    guard json["task_type"]?.string == subagentTaskType, let id = json["task_id"]?.string else { return nil }
+
+    return .subagentStarted(AgentSubagent(id: id, type: json["subagent_type"]?.string))
   }
 
   private static func textDelta(in json: WireJSON) -> ClaudeWireMessage? {
@@ -157,10 +170,15 @@ nonisolated extension ClaudeWireMessage {
   }
 
   private static func toolResults(in json: WireJSON) -> ClaudeWireMessage? {
-    let results = (json["message"]?["content"]?.array ?? []).compactMap { block -> ToolResult? in
+    var results = (json["message"]?["content"]?.array ?? []).compactMap { block -> ToolResult? in
       guard block["type"]?.string == "tool_result", let callID = block["tool_use_id"]?.string else { return nil }
 
       return ToolResult(callID: callID, isError: block["is_error"]?.bool == true)
+    }
+
+    // A line carries one report, so it can only be matched to a call when the line holds one result.
+    if results.count == 1 {
+      results[0].report = json["tool_use_result"]
     }
 
     return results.isEmpty ? nil : .toolResults(results)

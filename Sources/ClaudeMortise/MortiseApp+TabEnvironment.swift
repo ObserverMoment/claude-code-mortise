@@ -21,6 +21,16 @@ nonisolated extension MortiseApp {
     return environment
   }
 
+  public func headlessSessionEnvironment(socketPath: String?) -> [String: String] {
+    var environment = [Self.pluginDirectoriesVariable: headlessPluginDirectory.path(percentEncoded: false)]
+
+    if let socketPath {
+      environment[socketPathVariable] = socketPath
+    }
+
+    return environment
+  }
+
   private static func prepending(_ directory: URL, to searchPath: String?) -> String {
     var path = directory.path(percentEncoded: false)
     if path.hasSuffix("/") { path.removeLast() }

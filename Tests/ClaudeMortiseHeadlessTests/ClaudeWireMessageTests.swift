@@ -5,6 +5,39 @@ import Testing
 @testable import ClaudeMortiseHeadless
 
 struct ClaudeWireMessageTests {
+  @Test func onlyATaskThatIsASubAgentStartsOne() {
+    let subagent =
+      #"{"type":"system","subtype":"task_started","task_id":"a7","task_type":"local_agent","#
+      + #""subagent_type":"Explore","tool_use_id":"toolu_1"}"#
+    let shellCommand = #"{"type":"system","subtype":"task_started","task_id":"b3","task_type":"local_bash"}"#
+
+    #expect(ClaudeWireMessage.parse(line: subagent) == .subagentStarted(AgentSubagent(id: "a7", type: "Explore")))
+    #expect(ClaudeWireMessage.parse(line: shellCommand) == nil)
+  }
+
+  @Test func aLinesReportBelongsToItsOnlyToolResult() {
+    let one =
+      #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1"}]},"#
+      + #""tool_use_result":{"task":{"id":"1"}}}"#
+    let two =
+      #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1"},"#
+      + #"{"type":"tool_result","tool_use_id":"toolu_2","is_error":true}]},"tool_use_result":{"task":{"id":"1"}}}"#
+
+    #expect(
+      ClaudeWireMessage.parse(line: one)
+        == .toolResults([
+          ClaudeWireMessage.ToolResult(callID: "toolu_1", isError: false, report: ["task": ["id": "1"]])
+        ])
+    )
+    #expect(
+      ClaudeWireMessage.parse(line: two)
+        == .toolResults([
+          ClaudeWireMessage.ToolResult(callID: "toolu_1", isError: false),
+          ClaudeWireMessage.ToolResult(callID: "toolu_2", isError: true),
+        ])
+    )
+  }
+
   @Test func aUsageLimitLineCarriesItsWindowAndResetTime() {
     let line =
       #"{"type":"rate_limit_event","rate_limit_info":"#

@@ -1,3 +1,5 @@
+import ClaudeMortise
+
 nonisolated enum ClaudeWireLine {
   static let initialize: WireJSON = ["subtype": "initialize"]
   static let readSettings: WireJSON = ["subtype": "get_settings"]
@@ -19,6 +21,10 @@ nonisolated enum ClaudeWireLine {
 
   static func rename(_ title: String) -> WireJSON {
     ["subtype": "rename_session", "title": .string(title)]
+  }
+
+  static func takeBack(messageID: String) -> WireJSON {
+    ["subtype": "rewind_conversation", "target_message_uuid": .string(messageID), "if_unanswered": true]
   }
 
   static func request(id: String, _ request: WireJSON) -> String {
@@ -45,14 +51,27 @@ nonisolated enum ClaudeWireLine {
     return message.encodedLine
   }
 
-  static func userMessage(_ text: String) -> String {
+  static func userMessage(_ text: String, images: [AgentImage], id: String) -> String {
+    let words: [WireJSON] = text.isEmpty ? [] : [["type": "text", "text": .string(text)]]
     let message: WireJSON = [
       "type": "user",
-      "message": ["role": "user", "content": [["type": "text", "text": .string(text)]]],
+      "uuid": .string(id),
+      "message": ["role": "user", "content": .array(words + images.map(imageBlock))],
       "parent_tool_use_id": .null,
       "session_id": "",
     ]
 
     return message.encodedLine
+  }
+
+  private static func imageBlock(_ image: AgentImage) -> WireJSON {
+    [
+      "type": "image",
+      "source": [
+        "type": "base64",
+        "media_type": .string(image.mediaType),
+        "data": .string(image.data.base64EncodedString()),
+      ],
+    ]
   }
 }

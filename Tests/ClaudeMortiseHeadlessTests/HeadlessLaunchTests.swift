@@ -108,7 +108,19 @@ struct HeadlessLaunchTests {
     #expect(arguments.contains("CLAUDE_CONFIG_DIR=/Users/dev/My Files/.claude-café"))
   }
 
-  @Test(.timeLimit(.minutes(1))) func theLaunchWinsOverAStartupFileThatChangesFolderAndAccount() async throws {
+  @Test(
+    .timeLimit(.minutes(1)),
+    arguments: [
+      (nil, "/startup/bin:/usr/bin:/bin"),
+      (
+        URL(filePath: "/Applications/My Tally.app/Contents/Resources/bin", directoryHint: .isDirectory),
+        "/Applications/My Tally.app/Contents/Resources/bin:/startup/bin:/usr/bin:/bin"
+      ),
+    ]
+  )
+  func theLaunchWinsOverAStartupFileThatChangesFolderAccountAndPath(
+    toolDirectory: URL?, searchPath: String
+  ) async throws {
     let home = FileManager.default.temporaryDirectory.appending(path: "mortise-launch-\(UUID().uuidString)")
     let project = home.appending(path: "My Project")
     try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
@@ -116,19 +128,21 @@ struct HeadlessLaunchTests {
     cd /
     cd() { builtin cd "$1"; }
     export CLAUDE_CONFIG_DIR=/elsewhere
+    export PATH=/startup/bin:/usr/bin:/bin
     echo noise
     read swallowed
 
     """.write(to: home.appending(path: ".bashrc"), atomically: true, encoding: .utf8)
 
+    let launch = AgentSessionLaunch(workingDirectory: project, toolDirectory: toolDirectory)
     let shell = HeadlessLaunch.shellThatLoadsTheUsersPath(userShell: "/bin/bash")
-    let standIn = ["/bin/sh", "-c", #"pwd; echo "${CLAUDE_CONFIG_DIR:-unset}"; cat"#]
+    let standIn = ["/bin/sh", "-c", #"pwd; echo "${CLAUDE_CONFIG_DIR:-unset}"; echo "$PATH"; cat"#]
     let process = try LineProcessClient.live.start(
       LineProcessLaunch(
         executable: shell.executable,
         arguments: shell.arguments
-          + [project.path(percentEncoded: false)]
-          + HeadlessLaunch.variablesSetAfterTheShellStartsUp(for: AgentSessionLaunch(workingDirectory: project))
+          + [project.path(percentEncoded: false), HeadlessLaunch.toolSearchPath(for: launch)]
+          + HeadlessLaunch.variablesSetAfterTheShellStartsUp(for: launch)
           + standIn,
         environment: ["HOME": home.path(percentEncoded: false), "PATH": "/usr/bin:/bin"],
         workingDirectory: home
@@ -141,6 +155,7 @@ struct HeadlessLaunchTests {
 
     #expect(await outputs.next() == .line(project.path(percentEncoded: false)))
     #expect(await outputs.next() == .line("unset"))
+    #expect(await outputs.next() == .line(searchPath))
     #expect(await outputs.next() == .line("first line"))
     #expect(await outputs.next() == .exited(status: 0))
   }
@@ -164,7 +179,7 @@ struct HeadlessLaunchTests {
     #expect(
       process.arguments
         == HeadlessLaunch.shellThatLoadsTheUsersPath(userShell: "/bin/zsh").arguments
-        + ["/tmp/project"]
+        + ["/tmp/project", ""]
         + HeadlessLaunch.variablesSetAfterTheShellStartsUp(for: launch)
         + HeadlessLaunch.claudeCommand(for: launch)
     )

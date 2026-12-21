@@ -46,6 +46,18 @@ struct MortiseAppTests {
     #expect(environment["ZMX_DIR"] == "/tmp/zmx-test")
   }
 
+  @Test func headlessSessionsLoadTheHeadlessPluginAndReachTheAppsSocket() {
+    let app = MortiseApp(name: "Notes", toolName: "notes")
+
+    #expect(
+      app.headlessSessionEnvironment(socketPath: "/tmp/notes-501/pid-1") == [
+        "CLAUDE_CODE_PLUGIN_DIRS": app.headlessPluginDirectory.path(percentEncoded: false),
+        "NOTES_SOCKET_PATH": "/tmp/notes-501/pid-1",
+      ]
+    )
+    #expect(app.headlessSessionEnvironment(socketPath: nil).keys.sorted() == ["CLAUDE_CODE_PLUGIN_DIRS"])
+  }
+
   @Test func theBundledRuntimeShipsWithThePackage() throws {
     let zmx = try #require(MortiseResources.zmx)
     let ghostty = try #require(MortiseResources.ghostty)
@@ -107,6 +119,24 @@ struct MortisePluginTests {
     #expect(
       extended.files["hooks/hooks.json"] == (try encoder.encode(["hooks": ClaudeHooks.byEvent(adding: extraHooks)])))
     #expect(plain.files["hooks/hooks.json"] != extended.files["hooks/hooks.json"])
+  }
+
+  @Test func aPluginForHeadlessSessionsHoldsOnlyTheAppsOwnHooksInAFolderOfItsOwn() throws {
+    let app = MortiseApp(name: "Notes", toolName: "notes")
+    let extraHooks = ["SessionStart": ["printf 'hello'"]]
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+
+    let plugin = try MortisePlugin(app: app, skill: "# notes\n", extraHooks: extraHooks, for: .headless)
+
+    #expect(plugin.directory == app.headlessPluginDirectory)
+    #expect(plugin.directory != app.pluginDirectory)
+    #expect(
+      plugin.files["hooks/hooks.json"] == (try encoder.encode(["hooks": ClaudeHooks.groups(running: extraHooks)])))
+    #expect(plugin.files[MortisePlugin.skillPath("notes")] == Data("# notes\n".utf8))
+    #expect(
+      plugin.files[".claude-plugin/plugin.json"]
+        == (try MortisePlugin(app: app, skill: "")).files[".claude-plugin/plugin.json"])
   }
 
   @Test func writesIntoTheAppsOwnPluginFolder() throws {

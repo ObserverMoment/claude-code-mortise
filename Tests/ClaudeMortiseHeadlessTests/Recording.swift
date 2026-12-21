@@ -1,8 +1,21 @@
 import ClaudeMortise
 import Foundation
+import Synchronization
 import Testing
 
 @testable import ClaudeMortiseHeadless
+
+final class MessageIDs: Sendable {
+  private let unused: Mutex<ArraySlice<String>>
+
+  init(_ ids: [String]) {
+    unused = Mutex(ids[...])
+  }
+
+  @Sendable func next() -> String {
+    unused.withLock { $0.popFirst() } ?? ""
+  }
+}
 
 struct Recording {
   enum Row {
@@ -23,11 +36,30 @@ struct Recording {
     }
   }
 
+  private var messageIDs: [String] {
+    rows.compactMap { row in
+      guard case .sentToClaude(let message) = row, message["type"]?.string == "user" else { return nil }
+
+      return message["uuid"]?.string
+    }
+  }
+
+  // The first recordings were made before the engine gave its messages ids.
+  private static func line(_ line: String, asRecordedIn recorded: WireJSON) -> WireJSON? {
+    guard let sent = WireJSON.parse(line: line), case .object(var members) = sent else { return nil }
+
+    if recorded["type"]?.string == "user", recorded["uuid"] == nil {
+      members["uuid"] = nil
+    }
+
+    return .object(members)
+  }
+
   func eventsWhenTheEngineSends(
     _ script: [AgentSessionCommand],
     answering answer: (AgentSessionEvent) -> AgentSessionCommand? = { _ in nil }
   ) throws -> [AgentSessionEvent] {
-    var translator = HeadlessTranslator()
+    var translator = HeadlessTranslator(makeMessageID: MessageIDs(messageIDs).next)
     var linesWaitingToBeSent = translator.openingLines()
     var script = script[...]
     var events: [AgentSessionEvent] = []
@@ -36,6 +68,8 @@ struct Recording {
       switch row {
       case .receivedFromClaude(let line):
         guard let message = ClaudeWireMessage.parse(line: line) else { continue }
+
+        linesWaitingToBeSent += translator.linesAnswering(message)
 
         for event in translator.events(for: message) {
           events.append(event)
@@ -49,7 +83,7 @@ struct Recording {
         let line = try #require(linesWaitingToBeSent.first)
         linesWaitingToBeSent.removeFirst()
 
-        #expect(WireJSON.parse(line: line) == recorded)
+        #expect(Self.line(line, asRecordedIn: recorded) == recorded)
       }
     }
 
