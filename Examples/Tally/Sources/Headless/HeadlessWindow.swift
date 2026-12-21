@@ -121,8 +121,8 @@ struct HeadlessSessionBar: View {
 
         effortPicker
 
-        if let percentUsed = model.fiveHourUsage?.percentUsed {
-          LabeledContent("5-hour", value: (percentUsed / 100).formatted(.percent.precision(.fractionLength(1))))
+        if !model.usageSummary.isEmpty {
+          Text(model.usageSummary)
             .monospacedDigit()
         }
 

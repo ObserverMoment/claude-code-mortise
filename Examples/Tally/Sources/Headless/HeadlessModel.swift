@@ -29,7 +29,6 @@ final class HeadlessModel {
   }
 
   private static let clientLabelVariable = "CLAUDE_CODE_ENTRYPOINT"
-  private static let fiveHourWindow = "five_hour"
 
   var choices = LaunchChoices()
   var draft = ""
@@ -43,7 +42,7 @@ final class HeadlessModel {
   private(set) var model = ""
   private(set) var effort = ""
   private(set) var permissionMode = ""
-  private(set) var usageLimits: [String: AgentUsageLimit] = [:]
+  private(set) var percentUsedByWindow: [String: Double] = [:]
   private(set) var permission: AgentPermissionRequest?
   private(set) var question: AgentQuestionRequest?
   private(set) var plan: AgentPlanProposal?
@@ -59,8 +58,14 @@ final class HeadlessModel {
     modelChoice?.effortLevels ?? []
   }
 
-  var fiveHourUsage: AgentUsageLimit? {
-    usageLimits[Self.fiveHourWindow]
+  var usageSummary: String {
+    percentUsedByWindow.sorted { $0.key < $1.key }
+      .map { window, percentUsed in
+        let share = (percentUsed / 100).formatted(.percent.precision(.fractionLength(1)))
+
+        return "\(window.replacing("_", with: " ")) \(share)"
+      }
+      .joined(separator: " · ")
   }
 
   func start() {
@@ -149,7 +154,7 @@ final class HeadlessModel {
     model = ""
     effort = ""
     permissionMode = ""
-    usageLimits = [:]
+    percentUsedByWindow = [:]
     permission = nil
     question = nil
     plan = nil
@@ -184,7 +189,7 @@ final class HeadlessModel {
     case .effortChanged(let effort): self.effort = effort
     case .permissionModeChanged(let mode): permissionMode = mode
     case .renamed(let name): sessionName = name
-    case .usageChanged(let limit): usageLimits[limit.window] = limit
+    case .usageChanged(let limit): usageChanged(limit)
     case .ended(let end): sessionEnded(end)
     default: return
     }
@@ -209,6 +214,12 @@ final class HeadlessModel {
     if permission?.id == requestID { permission = nil }
     if question?.id == requestID { question = nil }
     if plan?.id == requestID { plan = nil }
+  }
+
+  private func usageChanged(_ limit: AgentUsageLimit) {
+    guard let percentUsed = limit.percentUsed else { return }
+
+    percentUsedByWindow[limit.window] = percentUsed
   }
 
   private func turnEnded(_ outcome: AgentTurnOutcome) {

@@ -376,7 +376,7 @@ await session.send(.send("Why does the widget flicker?"))
   an `AgentModelChoice`'s `resolvedID`; its `id` is the short name `setModel` takes.
 - **Usage**: send `readUsage` and each plan window that has a figure comes back as `usageChanged`, with
   `percentUsed` from 0 to 100. Claude Code also sends `usageChanged` by itself, with the window and reset time
-  but no figure.
+  but no figure, so keep the last figure shown. Not every plan has a 5-hour window.
 - **Resuming** takes `.resumed(idOrName:)`, so a session can be picked up by its readable name.
 - **Accounts** are config folders. `configDirectory` picks one, and `nil` is the default `~/.claude`.
 - **Ending**: send `.end`, or stop reading `events` (cancel the task that reads them). The session does not
