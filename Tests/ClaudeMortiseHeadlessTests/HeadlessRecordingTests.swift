@@ -320,6 +320,15 @@ struct HeadlessRecordingTests {
     #expect(events.filter(\.isTurnEnd) == [.turnEnded(.completed), .turnEnded(.stopped), .turnEnded(.completed)])
   }
 
+  @Test func aMessageSentDuringATurnIsCutWhenTakenBackInItsOwnTurn() throws {
+    let events = try Recording(named: "queued-takeback").eventsWhenTheEngineSends([
+      .message("SCENARIO:slow please"), .message("SCENARIO:stall please"), .takeBackMessage,
+      .message("SCENARIO:text after the take-back"),
+    ])
+
+    #expect(events.filter(\.isTurnEnd) == [.turnEnded(.completed), .turnEnded(.stopped), .turnEnded(.completed)])
+  }
+
   @Test func takingBackAMessageClaudeAlreadyAnsweredStillLetsTheNextMessageRun() throws {
     let events = try Recording(named: "takeback-answered").eventsWhenTheEngineSends([
       .message("SCENARIO:text the first turn"), .message("SCENARIO:slow please"), .takeBackMessage,

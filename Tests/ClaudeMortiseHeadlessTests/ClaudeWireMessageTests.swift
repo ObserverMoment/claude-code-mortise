@@ -15,6 +15,14 @@ struct ClaudeWireMessageTests {
     #expect(ClaudeWireMessage.parse(line: shellCommand) == nil)
   }
 
+  @Test func aMessagesStepsNameTheMessageAndOnlyKnownStepsAreRead() {
+    let started = #"{"type":"command_lifecycle","command_uuid":"message-1","state":"started"}"#
+    let queued = #"{"type":"command_lifecycle","command_uuid":"message-1","state":"queued"}"#
+
+    #expect(ClaudeWireMessage.parse(line: started) == .messageStepped(messageID: "message-1", .startedItsTurn))
+    #expect(ClaudeWireMessage.parse(line: queued) == nil)
+  }
+
   @Test func aLinesReportBelongsToItsOnlyToolResult() {
     let one =
       #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1"}]},"#
@@ -26,7 +34,7 @@ struct ClaudeWireMessageTests {
     #expect(
       ClaudeWireMessage.parse(line: one)
         == .toolResults([
-          ClaudeWireMessage.ToolResult(callID: "toolu_1", isError: false, report: ["task": ["id": "1"]])
+          ClaudeWireMessage.ToolResult(callID: "toolu_1", isError: false, structuredResult: ["task": ["id": "1"]])
         ])
     )
     #expect(

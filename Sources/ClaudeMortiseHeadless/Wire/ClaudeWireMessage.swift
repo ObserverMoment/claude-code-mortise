@@ -45,7 +45,13 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   struct ToolResult: Equatable, Sendable {
     var callID: String
     var isError: Bool
-    var report: WireJSON?
+    var structuredResult: WireJSON?
+  }
+
+  enum MessageStep: String, Equatable, Sendable {
+    case startedItsTurn = "started"
+    case completed
+    case cancelled
   }
 
   struct TurnResult: Equatable, Sendable {
@@ -64,6 +70,7 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   case permissionMode(String)
   case title(String)
   case turnOpened(model: String)
+  case messageStepped(messageID: String, MessageStep)
   case textDelta(messageID: String, blockIndex: Int, text: String)
   case assistant(Assistant)
   case toolResults([ToolResult])
@@ -87,6 +94,7 @@ nonisolated extension ClaudeWireMessage {
     case "user": return toolResults(in: json)
     case "result": return turnResult(in: json)
     case "rate_limit_event": return usageWindowNotice(in: json)
+    case "command_lifecycle": return messageStep(in: json)
     default: return nil
     }
   }
@@ -108,6 +116,13 @@ nonisolated extension ClaudeWireMessage {
         suggestions: request["permission_suggestions"]?.array ?? []
       )
     )
+  }
+
+  private static func messageStep(in json: WireJSON) -> ClaudeWireMessage? {
+    guard let messageID = json["command_uuid"]?.string, let step = json["state"]?.string.flatMap(MessageStep.init)
+    else { return nil }
+
+    return .messageStepped(messageID: messageID, step)
   }
 
   private static func systemMessage(in json: WireJSON) -> ClaudeWireMessage? {
@@ -178,7 +193,7 @@ nonisolated extension ClaudeWireMessage {
 
     // A line carries one report, so it can only be matched to a call when the line holds one result.
     if results.count == 1 {
-      results[0].report = json["tool_use_result"]
+      results[0].structuredResult = json["tool_use_result"]
     }
 
     return results.isEmpty ? nil : .toolResults(results)

@@ -52,11 +52,11 @@ nonisolated enum ClaudeWireLine {
   }
 
   static func userMessage(_ text: String, images: [AgentImage], id: String) -> String {
-    let words: [WireJSON] = text.isEmpty ? [] : [["type": "text", "text": .string(text)]]
+    let textBlocks: [WireJSON] = text.isEmpty ? [] : [["type": "text", "text": .string(text)]]
     let message: WireJSON = [
       "type": "user",
       "uuid": .string(id),
-      "message": ["role": "user", "content": .array(words + images.map(imageBlock))],
+      "message": ["role": "user", "content": .array(textBlocks + images.map(imageBlock))],
       "parent_tool_use_id": .null,
       "session_id": "",
     ]

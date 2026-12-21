@@ -262,8 +262,9 @@ Pass `environment` as the Ghostty surface's environment, and `launch.command` an
 command and command wrapper (the wrapper field comes from the command-wrapper patch). Only kill or clean up
 sessions that carry this app's prefix.
 
-A tab whose Claude Code sessions the app should not follow takes `tabEnvironment(socketPath:loadsPlugin: false)`:
-it still finds the tool and the socket, and Claude Code started in it loads no hooks.
+A tab whose Claude Code sessions the app should not follow takes
+`tabEnvironment(socketPath: server.socketPath, loadsPlugin: false)`: it still finds the tool and the socket, and
+Claude Code started in it loads neither the app's hooks nor its skill.
 
 To show the tab with the package's own view instead of drawing Ghostty yourself, depend on
 `.external(name: "ClaudeMortiseTerminal")` in place of `GhosttyKit`. Once at launch, before any surface, hand it
@@ -377,9 +378,11 @@ await session.send(.message("Why does the widget flicker?"))
   Claude Code shrinks an image that is too large for the model.
 - **Taking a message back**: `takeBackMessage` stops the running turn and, when Claude had not replied yet, cuts
   the message that opened it from the conversation, as Esc does in a terminal. After a reply has started, the
-  message stays and only the turn stops.
-- **To-do list**: `toDoChanged` carries one line of JSON each time a to-do tool succeeds: a `TodoWrite` or
-  `TaskUpdate` call's input, or the task a `TaskCreate` call saved (`{"task":{"id":…,"subject":…}}`).
+  message stays and only the turn stops; no event says which happened. A message still waiting behind another
+  turn is not cut. Send the next message after the stopped turn's `turnEnded`: one sent sooner cancels the cut.
+- **To-do list**: `toDoChanged` carries one line of JSON each time `TodoWrite`, `TaskUpdate` or `TaskCreate`
+  succeeds. Its keys say which: a `TodoWrite` call's input (`todos`), a `TaskUpdate` call's input (`taskId`), or
+  the task a `TaskCreate` call saved (`{"task":{"id":…,"subject":…}}`).
 - **Sub-agents**: `subagentStarted` and `subagentEnded` bracket each sub-agent. A tool call it makes names it in
   `subagentID`, and its own words stay out of `replyText`.
 - **Asks** arrive as `permissionRequested`, `questionAsked` and `planProposed`, each with a request id. Answer
@@ -406,7 +409,7 @@ To give a headless session the app's command and skill, write a second plugin wi
 with its environment and the app's tool folder, which goes first on `PATH`:
 
 ```swift
-try MortisePlugin(app: .host, skill: markdown, for: .headless).write()
+try MortisePlugin(app: .host, tool: MyTool.self, for: .headless).write()
 
 AgentSessionLaunch(
   workingDirectory: repository,

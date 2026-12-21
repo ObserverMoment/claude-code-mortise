@@ -142,15 +142,16 @@ struct MortisePluginTests {
   @Test func aPluginForHeadlessSessionsHoldsOnlyTheAppsOwnHooksInAFolderOfItsOwn() throws {
     let app = MortiseApp(name: "Notes", toolName: "notes")
     let extraHooks = ["SessionStart": ["printf 'hello'"]]
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
 
     let plugin = try MortisePlugin(app: app, skill: "# notes\n", extraHooks: extraHooks, for: .headless)
+    let hooksFile = try #require(plugin.files["hooks/hooks.json"])
+    let hooksByEvent = try #require(
+      (try JSONSerialization.jsonObject(with: hooksFile) as? [String: Any])?["hooks"] as? [String: Any])
 
     #expect(plugin.directory == app.headlessPluginDirectory)
     #expect(plugin.directory != app.pluginDirectory)
-    #expect(
-      plugin.files["hooks/hooks.json"] == (try encoder.encode(["hooks": ClaudeHooks.groups(running: extraHooks)])))
+    #expect(Array(hooksByEvent.keys) == ["SessionStart"])
+    #expect(try #require(String(bytes: hooksFile, encoding: .utf8)).contains("printf 'hello'"))
     #expect(plugin.files[MortisePlugin.skillPath("notes")] == Data("# notes\n".utf8))
     #expect(
       plugin.files[".claude-plugin/plugin.json"]

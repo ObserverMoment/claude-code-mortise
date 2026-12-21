@@ -41,12 +41,18 @@ public nonisolated enum SkillDocument {
 }
 
 nonisolated extension MortisePlugin {
-  public init(app: MortiseApp, tool: any ParsableCommand.Type, extraHooks: [String: [String]] = [:]) throws {
+  public init(
+    app: MortiseApp,
+    tool: any ParsableCommand.Type,
+    extraHooks: [String: [String]] = [:],
+    for sessions: SessionKind = .terminal
+  ) throws {
     let hooksForTheUserView = UserViewCommand.hooks(for: app, tool: tool)
 
     try self.init(
       app: app,
       skill: SkillDocument.make(for: tool, app: app),
-      extraHooks: extraHooks.merging(hooksForTheUserView) { extra, ours in extra + ours })
+      extraHooks: extraHooks.merging(hooksForTheUserView) { extra, ours in extra + ours },
+      for: sessions)
   }
 }
