@@ -5,6 +5,7 @@ nonisolated extension MortiseApp {
 
   public func tabEnvironment(
     socketPath: String?,
+    loadsPlugin: Bool = true,
     inheriting inherited: [String: String] = ProcessInfo.processInfo.environment
   ) -> [String: String] {
     var environment = ["ZMX_DIR": ZmxSocketBudget.socketDir(env: inherited)]
@@ -17,7 +18,20 @@ nonisolated extension MortiseApp {
       environment["PATH"] = Self.prepending(toolDirectory, to: inherited["PATH"])
     }
 
-    environment[Self.pluginDirectoriesVariable] = pluginDirectory.path(percentEncoded: false)
+    if loadsPlugin {
+      environment[Self.pluginDirectoriesVariable] = pluginDirectory.path(percentEncoded: false)
+    }
+
+    return environment
+  }
+
+  public func headlessSessionEnvironment(socketPath: String?) -> [String: String] {
+    var environment = [Self.pluginDirectoriesVariable: headlessPluginDirectory.path(percentEncoded: false)]
+
+    if let socketPath {
+      environment[socketPathVariable] = socketPath
+    }
+
     return environment
   }
 

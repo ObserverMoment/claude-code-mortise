@@ -1,6 +1,9 @@
+import Foundation
+
 public nonisolated enum AgentSessionCommand: Equatable, Sendable {
-  case message(String)
+  case message(String, images: [AgentImage] = [])
   case stopTurn
+  case takeBackMessage
   case answerPermission(requestID: String, AgentPermissionAnswer)
   case answerQuestion(requestID: String, AgentQuestionAnswer)
   case answerPlan(requestID: String, AgentPlanAnswer)
@@ -10,6 +13,16 @@ public nonisolated enum AgentSessionCommand: Equatable, Sendable {
   case rename(String)
   case readUsage
   case endSession
+}
+
+public nonisolated struct AgentImage: Equatable, Sendable {
+  public var mediaType: String
+  public var data: Data
+
+  public init(mediaType: String, data: Data) {
+    self.mediaType = mediaType
+    self.data = data
+  }
 }
 
 public nonisolated enum AgentPermissionAnswer: Equatable, Sendable {

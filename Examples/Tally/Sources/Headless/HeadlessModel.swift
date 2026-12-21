@@ -186,6 +186,9 @@ final class HeadlessModel {
     case .planProposed(let proposal): plans.append(proposal)
     case .requestWithdrawn(let requestID): withdraw(requestID)
     case .turnEnded(let outcome): turnEnded(outcome)
+    case .subagentStarted(let subagent): subagentStarted(subagent)
+    case .subagentEnded(let id): toolEnded(id, succeeded: true)
+    case .toDoChanged: return
     case .started, .statusChanged, .modelChanged, .effortChanged, .permissionModeChanged, .renamed, .usageChanged,
       .ended:
       applySessionFact(event)
@@ -202,8 +205,8 @@ final class HeadlessModel {
     case .renamed(let name): sessionName = name
     case .usageChanged(let limit): usageChanged(limit)
     case .ended(let end): sessionEnded(end)
-    case .replyText, .toolStarted, .toolEnded, .permissionRequested, .questionAsked, .planProposed,
-      .requestWithdrawn, .turnEnded:
+    case .replyText, .toolStarted, .toolEnded, .toDoChanged, .subagentStarted, .subagentEnded, .permissionRequested,
+      .questionAsked, .planProposed, .requestWithdrawn, .turnEnded:
       return
     }
   }
@@ -219,6 +222,12 @@ final class HeadlessModel {
     let line = [call.name, call.detail].compactMap(\.self).joined(separator: "  ")
 
     show(Entry(id: call.id, kind: .tool(.running), text: line))
+  }
+
+  private func subagentStarted(_ subagent: AgentSubagent) {
+    let line = ["Sub-agent", subagent.type].compactMap(\.self).joined(separator: "  ")
+
+    show(Entry(id: subagent.id, kind: .tool(.running), text: line))
   }
 
   private func show(_ entry: Entry) {

@@ -6,6 +6,9 @@ public nonisolated enum AgentSessionEvent: Equatable, Sendable {
   case replyText(AgentReplyText)
   case toolStarted(AgentToolCall)
   case toolEnded(callID: String, succeeded: Bool)
+  case toDoChanged(reportJSON: String)
+  case subagentStarted(AgentSubagent)
+  case subagentEnded(id: String)
   case permissionRequested(AgentPermissionRequest)
   case questionAsked(AgentQuestionRequest)
   case planProposed(AgentPlanProposal)
@@ -99,6 +102,16 @@ public nonisolated struct AgentToolCall: Equatable, Sendable, Identifiable {
     self.name = name
     self.detail = detail
     self.subagentID = subagentID
+  }
+}
+
+public nonisolated struct AgentSubagent: Equatable, Sendable, Identifiable {
+  public var id: String
+  public var type: String?
+
+  public init(id: String, type: String? = nil) {
+    self.id = id
+    self.type = type
   }
 }
 

@@ -44,6 +44,10 @@ public nonisolated struct MortiseApp: Sendable, Equatable {
     supportDirectory.appending(path: "claude-plugin", directoryHint: .isDirectory)
   }
 
+  public var headlessPluginDirectory: URL {
+    supportDirectory.appending(path: "claude-plugin-headless", directoryHint: .isDirectory)
+  }
+
   static func slug(of name: String) -> String {
     let words = name.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
     let capped = String(words.joined(separator: "-").prefix(maxSlugLength))

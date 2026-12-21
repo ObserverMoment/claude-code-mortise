@@ -11,6 +11,23 @@ struct HeadlessTranslatorTests {
     )
   )
 
+  static let stoppedTurn = ClaudeWireMessage.turnResult(
+    ClaudeWireMessage.TurnResult(isError: true, terminalReason: "aborted_streaming", text: nil)
+  )
+
+  static func request(in line: String) -> WireJSON? {
+    WireJSON.parse(line: line)?["request"]
+  }
+
+  static func call(_ id: String, _ toolName: String, input: WireJSON) -> ClaudeWireMessage {
+    .assistant(
+      ClaudeWireMessage.Assistant(
+        messageID: "msg_1", blocks: [.toolUse(id: id, name: toolName, input: input)], subagentID: nil,
+        isAPIError: false
+      )
+    )
+  }
+
   @Test func aPermissionRequestShowsTheWholePathAndEveryRuleAlwaysAllowWouldSave() throws {
     var translator = HeadlessTranslator()
     let rules: WireJSON = [
@@ -254,6 +271,130 @@ struct HeadlessTranslatorTests {
         .replyText(AgentReplyText(id: "msg_1/unstreamed-2", text: "Two", isComplete: true)),
       ]
     )
+  }
+
+  @Test func theMessageTakenBackIsTheOneWhoseTurnIsRunningNotOneQueuedBehindIt() {
+    var translator = HeadlessTranslator(makeMessageID: MessageIDs(["runs-its-turn", "queued-behind-it"]).next)
+    _ = translator.lines(for: .message("First"))
+    _ = translator.events(for: .messageStepped(messageID: "runs-its-turn", .startedItsTurn))
+    _ = translator.lines(for: .message("Second"))
+
+    let stop = translator.lines(for: .takeBackMessage)
+    let cut = translator.linesAnswering(Self.stoppedTurn)
+
+    #expect(stop.map(Self.request(in:)) == [ClaudeWireLine.interrupt])
+    #expect(cut.map(Self.request(in:)) == [ClaudeWireLine.takeBack(messageID: "runs-its-turn")])
+    #expect(translator.linesAnswering(Self.stoppedTurn).isEmpty)
+  }
+
+  @Test func aQueuedMessageIsTakenBackOnceItsOwnTurnRuns() {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: .messageStepped(messageID: "first", .startedItsTurn))
+    _ = translator.events(for: Self.stoppedTurn)
+    _ = translator.events(for: .messageStepped(messageID: "first", .completed))
+    _ = translator.events(for: .messageStepped(messageID: "queued", .startedItsTurn))
+
+    _ = translator.lines(for: .takeBackMessage)
+
+    #expect(
+      translator.linesAnswering(Self.stoppedTurn).map(Self.request(in:)) == [
+        ClaudeWireLine.takeBack(messageID: "queued")
+      ]
+    )
+  }
+
+  @Test func takingBackWithNoMessageInARunningTurnOnlyStops() {
+    var translator = HeadlessTranslator()
+
+    #expect(translator.lines(for: .takeBackMessage).map(Self.request(in:)) == [ClaudeWireLine.interrupt])
+    #expect(translator.linesAnswering(Self.stoppedTurn).isEmpty)
+  }
+
+  @Test func aMessageStillWaitingForItsTurnIsNotTakenBack() {
+    var translator = HeadlessTranslator()
+    _ = translator.lines(for: .message("Waits behind a turn that started by itself"))
+    _ = translator.lines(for: .takeBackMessage)
+
+    #expect(translator.linesAnswering(Self.stoppedTurn).isEmpty)
+  }
+
+  @Test func aTakeBackIsForgottenOnceAnotherMessageIsSent() {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: .messageStepped(messageID: "first", .startedItsTurn))
+    _ = translator.lines(for: .takeBackMessage)
+    _ = translator.lines(for: .message("Second"))
+
+    #expect(translator.linesAnswering(Self.stoppedTurn).isEmpty)
+  }
+
+  @Test(arguments: [ClaudeWireMessage.MessageStep.completed, .cancelled])
+  func aMessageWhoseTurnIsOverIsNotTakenBack(lastStep: ClaudeWireMessage.MessageStep) {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: .messageStepped(messageID: "first", .startedItsTurn))
+    _ = translator.events(for: .messageStepped(messageID: "first", lastStep))
+    _ = translator.lines(for: .takeBackMessage)
+
+    #expect(translator.linesAnswering(Self.stoppedTurn).isEmpty)
+  }
+
+  @Test func aMessageOfImagesAloneSendsNoEmptyText() throws {
+    var translator = HeadlessTranslator()
+    let image = AgentImage(mediaType: "image/jpeg", data: Data([0xFF, 0xD8]))
+
+    let line = try #require(translator.lines(for: .message("", images: [image])).first)
+
+    #expect(
+      WireJSON.parse(line: line)?["message"]?["content"] == [
+        ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": "/9g="]]
+      ]
+    )
+  }
+
+  @Test(arguments: [
+    ClaudeWireMessage.ToolResult(callID: "toolu_1", isError: true),
+    ClaudeWireMessage.ToolResult(callID: "toolu_1", isError: false, structuredResult: ["success": false]),
+  ])
+  func aToDoToolThatFailedOrRefusedReportsNoChange(result: ClaudeWireMessage.ToolResult) {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: Self.call("toolu_1", "TaskUpdate", input: ["taskId": "1", "status": "completed"]))
+
+    #expect(
+      translator.events(for: .toolResults([result])) == [.toolEnded(callID: "toolu_1", succeeded: !result.isError)]
+    )
+  }
+
+  @Test func aToDoChangeIsReportedOnceWhenItsToolSucceeds() {
+    var translator = HeadlessTranslator()
+    let todos: WireJSON = ["todos": [["content": "First", "status": "pending"]]]
+    let succeeded = ClaudeWireMessage.toolResults([ClaudeWireMessage.ToolResult(callID: "toolu_1", isError: false)])
+    _ = translator.events(for: Self.call("toolu_1", "TodoWrite", input: todos))
+
+    #expect(
+      translator.events(for: succeeded) == [
+        .toolEnded(callID: "toolu_1", succeeded: true), .toDoChanged(reportJSON: todos.encodedLine),
+      ]
+    )
+    #expect(translator.events(for: succeeded) == [.toolEnded(callID: "toolu_1", succeeded: true)])
+  }
+
+  @Test func aNewTaskWhoseResultCarriesNoReportIsNotReported() {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: Self.call("toolu_1", "TaskCreate", input: ["subject": "First job"]))
+
+    #expect(
+      translator.events(for: .toolResults([ClaudeWireMessage.ToolResult(callID: "toolu_1", isError: false)]))
+        == [.toolEnded(callID: "toolu_1", succeeded: true)]
+    )
+  }
+
+  @Test func onlyATaskThatStartedAsASubAgentEndsAsOne() {
+    var translator = HeadlessTranslator()
+    let subagent = AgentSubagent(id: "agent-7", type: "Explore")
+
+    #expect(translator.events(for: .taskEnded(id: "shell-3")).isEmpty)
+    #expect(translator.events(for: .subagentStarted(subagent)) == [.subagentStarted(subagent)])
+    #expect(translator.events(for: .taskEnded(id: "agent-7")) == [.subagentEnded(id: "agent-7")])
+    #expect(translator.events(for: .taskEnded(id: "agent-7")).isEmpty)
   }
 
   @Test func endingTheSessionSendsNoLine() {

@@ -1,11 +1,31 @@
 import ClaudeMortise
+import Foundation
 
 nonisolated struct HeadlessTranslator: Sendable {
   static let denialThatStopsTheTurn = "The user doesn't want to proceed with this tool use."
   static let declinedQuestion = "The user declined to answer."
   static let rejectedPlan = "The user wants to keep planning."
 
+  enum ToDoReportSource: Equatable, Sendable {
+    case toolInput(WireJSON)
+    case toolResult
+
+    init?(toolName: String, input: WireJSON) {
+      switch toolName {
+      case AgentPresenceOSC.todoWriteToolName, AgentPresenceOSC.taskUpdateToolName: self = .toolInput(input)
+      case AgentPresenceOSC.taskCreateToolName: self = .toolResult
+      default: return nil
+      }
+    }
+  }
+
+  private let makeMessageID: @Sendable () -> String
   private var sentControlRequestCount = 0
+  private var idOfMessageRunningItsTurn: String?
+  private var idOfMessageBeingTakenBack: String?
+  // A sub-agent's call can end after the turn that started it, so a source waits for its call, not its turn.
+  private var toDoReportSourcesByCallID: [String: ToDoReportSource] = [:]
+  private var runningSubagentIDs: Set<String> = []
   private var openAsksByRequestID: [String: ClaudeWireMessage.Ask] = [:]
   private var streamedTextByReplyID: [String: String] = [:]
   private var unfinishedReplyIDsByMessageID: [String: [String]] = [:]
@@ -14,6 +34,12 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var model: String?
   private var effort: String?
   private var permissionMode: String?
+
+  static let newMessageID: @Sendable () -> String = { UUID().uuidString.lowercased() }
+
+  init(makeMessageID: @escaping @Sendable () -> String = newMessageID) {
+    self.makeMessageID = makeMessageID
+  }
 }
 
 nonisolated extension HeadlessTranslator {
@@ -23,10 +49,12 @@ nonisolated extension HeadlessTranslator {
 
   mutating func lines(for command: AgentSessionCommand) -> [String] {
     switch command {
-    case .message(let text):
-      [ClaudeWireLine.userMessage(text)]
+    case .message(let text, let images):
+      [userMessage(text, images: images)]
     case .stopTurn:
       [controlRequest(ClaudeWireLine.interrupt)]
+    case .takeBackMessage:
+      takeBackLines()
     case .answerPermission(let requestID, let answer):
       answerLines(to: requestID, of: .permission) { Self.permissionAnswer(answer, to: $0) }
     case .answerQuestion(let requestID, let answer):
@@ -46,6 +74,35 @@ nonisolated extension HeadlessTranslator {
     case .endSession:
       []
     }
+  }
+
+  mutating func linesAnswering(_ message: ClaudeWireMessage) -> [String] {
+    switch message {
+    case .unsupportedRequest(let requestID):
+      // Claude Code waits for an answer to every request, so one this engine cannot serve is refused.
+      return [ClaudeWireLine.refusal(requestID: requestID)]
+    case .turnResult:
+      guard let messageID = idOfMessageBeingTakenBack else { return [] }
+
+      idOfMessageBeingTakenBack = nil
+
+      return [controlRequest(ClaudeWireLine.takeBack(messageID: messageID))]
+    default:
+      return []
+    }
+  }
+
+  private mutating func userMessage(_ text: String, images: [AgentImage]) -> String {
+    idOfMessageBeingTakenBack = nil
+
+    return ClaudeWireLine.userMessage(text, images: images, id: makeMessageID())
+  }
+
+  // Claude Code refuses to cut a conversation mid-turn, so the cut waits for the stopped turn's result.
+  private mutating func takeBackLines() -> [String] {
+    idOfMessageBeingTakenBack = idOfMessageRunningItsTurn
+
+    return [controlRequest(ClaudeWireLine.interrupt)]
   }
 
   private mutating func controlRequest(_ request: WireJSON) -> String {
@@ -119,9 +176,10 @@ nonisolated extension HeadlessTranslator {
     case .unsupportedRequest:
       return []
     case .sessionState(let state):
-      guard let status = Self.status(forSessionState: state) else { return [] }
-
-      return [.statusChanged(status)]
+      return Self.status(forSessionState: state).map { [.statusChanged($0)] } ?? []
+    case .messageStepped(let messageID, let step):
+      follow(step, of: messageID)
+      return []
     case .title(let title):
       return [.renamed(title)]
     case .textDelta(let messageID, let blockIndex, let text):
@@ -129,8 +187,14 @@ nonisolated extension HeadlessTranslator {
     case .assistant(let assistant):
       return assistantEvents(assistant)
     case .toolResults(let results):
-      return results.filter { !unannouncedCallIDs.contains($0.callID) }
-        .map { .toolEnded(callID: $0.callID, succeeded: !$0.isError) }
+      return results.flatMap { toolEndEvents($0) }
+    case .subagentStarted(let subagent):
+      runningSubagentIDs.insert(subagent.id)
+      return [.subagentStarted(subagent)]
+    case .taskEnded(let id):
+      guard runningSubagentIDs.remove(id) != nil else { return [] }
+
+      return [.subagentEnded(id: id)]
     case .turnResult(let result):
       forgetTurn()
       return [.turnEnded(Self.outcome(of: result))]
@@ -153,9 +217,21 @@ nonisolated extension HeadlessTranslator {
       return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
     case .permissionMode(let mode):
       return change(\.permissionMode, to: mode, event: AgentSessionEvent.permissionModeChanged)
-    case .ask, .askWithdrawn, .unsupportedRequest, .sessionState, .title, .textDelta, .assistant, .toolResults,
-      .turnResult, .usageLimits:
+    case .ask, .askWithdrawn, .unsupportedRequest, .sessionState, .messageStepped, .title, .textDelta, .assistant,
+      .toolResults, .subagentStarted, .taskEnded, .turnResult, .usageLimits:
       return []
+    }
+  }
+
+  // A message sent during a turn waits for its own, so only Claude Code knows whose turn is running.
+  private mutating func follow(_ step: ClaudeWireMessage.MessageStep, of messageID: String) {
+    switch step {
+    case .startedItsTurn:
+      idOfMessageRunningItsTurn = messageID
+    case .completed, .cancelled:
+      guard idOfMessageRunningItsTurn == messageID else { return }
+
+      idOfMessageRunningItsTurn = nil
     }
   }
 
@@ -198,6 +274,7 @@ nonisolated extension HeadlessTranslator {
       case .toolUse(let id, let name, _) where AgentPresenceOSC.unannouncedTools.contains(name):
         unannouncedCallIDs.insert(id)
       case .toolUse(let id, let name, let input):
+        toDoReportSourcesByCallID[id] = ToDoReportSource(toolName: name, input: input)
         events.append(
           .toolStarted(
             AgentToolCall(id: id, name: name, detail: Self.detail(of: input), subagentID: assistant.subagentID)
@@ -207,6 +284,27 @@ nonisolated extension HeadlessTranslator {
     }
 
     return events
+  }
+
+  private mutating func toolEndEvents(_ result: ClaudeWireMessage.ToolResult) -> [AgentSessionEvent] {
+    guard !unannouncedCallIDs.contains(result.callID) else { return [] }
+
+    return [.toolEnded(callID: result.callID, succeeded: !result.isError)] + toDoChange(reportedBy: result)
+  }
+
+  private mutating func toDoChange(reportedBy result: ClaudeWireMessage.ToolResult) -> [AgentSessionEvent] {
+    guard let source = toDoReportSourcesByCallID.removeValue(forKey: result.callID) else { return [] }
+
+    let wasRefusedByTheTool = result.structuredResult?["success"]?.bool == false
+    guard !result.isError, !wasRefusedByTheTool else { return [] }
+
+    let report: WireJSON? =
+      switch source {
+      case .toolInput(let input): input
+      case .toolResult: result.structuredResult
+      }
+
+    return report.map { [.toDoChanged(reportJSON: $0.encodedLine)] } ?? []
   }
 
   private mutating func takeReplyID(finishing assistant: ClaudeWireMessage.Assistant) -> String {

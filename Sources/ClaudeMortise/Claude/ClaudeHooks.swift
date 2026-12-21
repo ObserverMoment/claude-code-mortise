@@ -67,9 +67,11 @@ nonisolated enum ClaudeHooks {
   }()
 
   static func byEvent(adding extraHooks: [String: [String]]) -> [String: [Group]] {
-    let extraGroups = extraHooks.mapValues { commands in commands.map { Group(command: $0) } }
+    byEvent.merging(groups(running: extraHooks)) { ours, extra in ours + extra }
+  }
 
-    return byEvent.merging(extraGroups) { ours, extra in ours + extra }
+  static func groups(running commandsByEvent: [String: [String]]) -> [String: [Group]] {
+    commandsByEvent.mapValues { commands in commands.map { Group(command: $0) } }
   }
 
   private static let forwardedByEvent: [String: [Group]] = Dictionary(

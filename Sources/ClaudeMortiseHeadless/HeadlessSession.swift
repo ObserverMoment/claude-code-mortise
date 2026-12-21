@@ -4,7 +4,8 @@ extension AgentSession {
   nonisolated static func headless(
     _ launch: AgentSessionLaunch,
     processes: LineProcessClient,
-    inheritedEnvironment: [String: String]
+    inheritedEnvironment: [String: String],
+    makeMessageID: @escaping @Sendable () -> String = HeadlessTranslator.newMessageID
   ) -> AgentSession {
     let process: LineProcess
     do {
@@ -13,7 +14,7 @@ extension AgentSession {
       return .ended(.failedToStart(error.localizedDescription))
     }
 
-    var translator = HeadlessTranslator()
+    var translator = HeadlessTranslator(makeMessageID: makeMessageID)
     for line in translator.openingLines() {
       process.write(line)
     }
@@ -66,9 +67,8 @@ actor HeadlessSession {
   private func relay(_ line: String) {
     guard let message = ClaudeWireMessage.parse(line: line) else { return }
 
-    // Claude Code waits for an answer to every request, so one this engine cannot serve is refused.
-    if case .unsupportedRequest(let requestID) = message {
-      process.write(ClaudeWireLine.refusal(requestID: requestID))
+    for answer in translator.linesAnswering(message) {
+      process.write(answer)
     }
 
     for event in translator.events(for: message) {
