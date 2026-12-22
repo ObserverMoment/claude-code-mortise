@@ -375,14 +375,14 @@ await session.send(.message("Why does the widget flicker?"))
 - **Turns**: `statusChanged` says busy, needs input or idle. `toolStarted` and `toolEnded` bracket each tool
   call, and `turnEnded` says completed, stopped or failed.
 - **Messages sent mid-turn** either join the running turn, once a tool finishes, or wait for a turn of their own.
-  `messageTakenUp` carries a message's text at the moment Claude Code takes it up: before `turnEnded` it joined
-  the running turn, after it the message opens the next one.
+  `messageTakenUp` carries each message's text when Claude Code takes it up, and `opensTurn` says which it was.
 - **Images** ride with a message: `.message("What is this?", images: [AgentImage(mediaType: "image/png", data: png)])`.
   Claude Code shrinks an image that is too large for the model.
 - **Taking a message back**: `takeBackMessage` stops the running turn and, when Claude had not replied yet, cuts
   the message that opened it from the conversation, as Esc does in a terminal. After a reply has started, the
   message stays and only the turn stops; no event says which happened. A message still waiting behind another
-  turn is not cut. Send the next message after the stopped turn's `turnEnded`: one sent sooner cancels the cut.
+  turn is not cut, and nothing is once another message has joined the turn. Send the next message after the
+  stopped turn's `turnEnded`: one sent sooner cancels the cut.
 - **To-do list**: `toDoChanged` carries one line of JSON each time `TodoWrite`, `TaskUpdate` or `TaskCreate`
   succeeds. Its keys say which: a `TodoWrite` call's input (`todos`), a `TaskUpdate` call's input (`taskId`), or
   the task a `TaskCreate` call saved (`{"task":{"id":…,"subject":…}}`).
@@ -475,7 +475,7 @@ Publish the framework as a new release, then set `ghosttyKitRelease` and `ghostt
 gh release create ghostty-1.4.0-mortise.3 dist/GhosttyKit.xcframework.zip
 ```
 
-Run the tests with `swift test`. The headless tests replay messages recorded from Claude Code 2.1.353 driven by
-a fake model (`Tests/ClaudeMortiseHeadlessTests/Fixtures`), and check that each line the engine sends is the
-line that release accepted. `ClaudeMortiseTerminal` has no test target here, because `swift test` cannot link
+Run the tests with `swift test`. The headless tests replay messages recorded from Claude Code 2.1.353 and 2.1.355
+driven by a fake model (`Tests/ClaudeMortiseHeadlessTests/Fixtures`), and check that each line the engine sends
+is the line its release accepted. `ClaudeMortiseTerminal` has no test target here, because `swift test` cannot link
 the GhosttyKit framework; its tests run in Cmdr (`Modules/Features/Environments/Tests/GhosttyTerminalTests.swift`).

@@ -24,6 +24,7 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var idOfMessageRunningItsTurn: String?
   private var idOfMessageBeingTakenBack: String?
   private var textsOfMessagesNotTakenUpByID: [String: String] = [:]
+  private var isTurnOpen = false
   // A sub-agent's call can end after the turn that started it, so a source waits for its call, not its turn.
   private var toDoReportSourcesByCallID: [String: ToDoReportSource] = [:]
   private var runningSubagentsByID: [String: AgentSubagent] = [:]
@@ -232,6 +233,7 @@ nonisolated extension HeadlessTranslator {
     case .modelSet(let model):
       return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
     case .turnOpened(let model, let conversationID):
+      isTurnOpen = true
       return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
         + eventIfAClearStartedTheConversation(under: conversationID)
     case .permissionMode(let mode):
@@ -262,8 +264,10 @@ nonisolated extension HeadlessTranslator {
 
     switch step {
     case .takenUp:
-      idOfMessageRunningItsTurn = messageID
-      return text.map { [.messageTakenUp($0)] } ?? []
+      let opensTurn = !isTurnOpen
+      isTurnOpen = true
+      idOfMessageRunningItsTurn = opensTurn ? messageID : nil
+      return text.map { [.messageTakenUp($0, opensTurn: opensTurn)] } ?? []
     case .completed, .cancelled:
       if idOfMessageRunningItsTurn == messageID { idOfMessageRunningItsTurn = nil }
       return []
@@ -356,6 +360,7 @@ nonisolated extension HeadlessTranslator {
   }
 
   private mutating func forgetTurn() {
+    isTurnOpen = false
     streamedTextByReplyID = [:]
     unfinishedReplyIDsByMessageID = [:]
     unstreamedReplyCount = 0

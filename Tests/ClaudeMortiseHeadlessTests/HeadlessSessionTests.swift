@@ -100,7 +100,7 @@ struct HeadlessSessionTests {
     await harness.session.send(.message("Hello"))
     harness.claudeSays.yield(.line(Self.messageTakenUp))
     harness.claudeSays.yield(.line(Self.running))
-    #expect(await events.next() == .messageTakenUp("Hello"))
+    #expect(await events.next() == .messageTakenUp("Hello", opensTurn: true))
     #expect(await events.next() == .statusChanged(.busy))
 
     await harness.session.send(.takeBackMessage)
