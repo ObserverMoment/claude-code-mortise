@@ -28,6 +28,34 @@ struct HeadlessTranslatorTests {
     )
   }
 
+  @Test func whereASessionStandsIsItsStartSettingsStatusSubagentsAndOpenAsks() {
+    var translator = HeadlessTranslator()
+    let start = AgentSessionStart(permissionMode: "default")
+    let subagent = AgentSubagent(id: "task-1", type: "general-purpose")
+    let answeredAsk = ClaudeWireMessage.ask(
+      ClaudeWireMessage.Ask(requestID: "ask-0", toolName: "Bash", toolCallID: "toolu_0", input: [:], suggestions: [])
+    )
+    let pastMessages: [ClaudeWireMessage] = [
+      .sessionStarted(start), .settingsApplied(model: "claude-haiku-5-5", effort: "low"), .permissionMode("plan"),
+      .sessionState("running"), .subagentStarted(subagent), .subagentStarted(AgentSubagent(id: "task-0")),
+      .taskEnded(id: "task-0"), answeredAsk, Self.permissionAsk, .sessionState("requires_action"),
+    ]
+
+    #expect(translator.standingEvents == [])
+
+    for message in pastMessages {
+      _ = translator.events(for: message)
+    }
+    translator.forgetAsks(answered: ["ask-0"])
+
+    #expect(
+      translator.standingEvents == [
+        .started(start), .modelChanged("claude-haiku-5-5"), .effortChanged("low"), .permissionModeChanged("plan"),
+        .statusChanged(.needsInput), .subagentStarted(subagent),
+      ] + translator.events(for: Self.permissionAsk)
+    )
+  }
+
   @Test func aPermissionRequestShowsTheWholePathAndEveryRuleAlwaysAllowWouldSave() throws {
     var translator = HeadlessTranslator()
     let rules: WireJSON = [
@@ -242,10 +270,51 @@ struct HeadlessTranslatorTests {
 
   @Test func aTurnOnAnotherModelReportsTheChange() {
     var translator = HeadlessTranslator()
-    _ = translator.events(for: .turnOpened(model: "claude-opus-5-5"))
+    _ = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: nil))
 
-    #expect(translator.events(for: .turnOpened(model: "claude-opus-5-5")).isEmpty)
-    #expect(translator.events(for: .turnOpened(model: "claude-opus-5")) == [.modelChanged("claude-opus-5")])
+    let sameModel = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: nil))
+    let anotherModel = translator.events(for: .turnOpened(model: "claude-opus-5", conversationID: nil))
+
+    #expect(sameModel.isEmpty)
+    #expect(anotherModel == [.modelChanged("claude-opus-5")])
+  }
+
+  @Test func theTurnAfterAClearNamesTheConversationThatStartedAfresh() {
+    var translator = HeadlessTranslator()
+
+    let onTheClear = translator.events(for: .conversationCleared)
+    let onTheNextTurn = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "second"))
+    let onTheTurnAfter = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "second"))
+
+    #expect(onTheClear.isEmpty)
+    #expect(onTheNextTurn == [.modelChanged("claude-opus-5-5"), .conversationStartedAfresh(id: "second")])
+    #expect(onTheTurnAfter.isEmpty)
+  }
+
+  @Test func aClearSentAsAProcessesFirstMessageIsReportedFromTheLinesClaudeCodeWrites() {
+    var translator = HeadlessTranslator()
+    let linesOfAClearSentFirst = [
+      #"{"type":"system","subtype":"session_state_changed","state":"running","session_id":"first"}"#,
+      #"{"type":"conversation_reset","trigger":"clear","session_id":"first"}"#,
+      #"{"type":"system","subtype":"init","model":"claude-opus-5-5","session_id":"second"}"#,
+    ]
+
+    let events = linesOfAClearSentFirst.compactMap(ClaudeWireMessage.parse).flatMap { translator.events(for: $0) }
+
+    #expect(events.contains(.conversationStartedAfresh(id: "second")))
+  }
+
+  @Test func aTurnThatFollowsNoClearStartsNoConversationAfresh() {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "first"))
+
+    #expect(translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "first")).isEmpty)
+  }
+
+  @Test func aCompactedConversationIsReported() {
+    var translator = HeadlessTranslator()
+
+    #expect(translator.events(for: .conversationCompacted) == [.conversationCompacted])
   }
 
   @Test func eachUsageLimitIsPassedOn() {

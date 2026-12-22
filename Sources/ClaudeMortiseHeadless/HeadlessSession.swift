@@ -15,8 +15,10 @@ extension AgentSession {
     }
 
     var translator = HeadlessTranslator(makeMessageID: makeMessageID)
-    for line in translator.openingLines() {
-      process.write(line)
+    if !process.joinedARunningSession {
+      for line in translator.openingLines() {
+        process.write(line)
+      }
     }
 
     let (events, continuation) = AsyncStream<AgentSessionEvent>.makeStream()
@@ -43,6 +45,10 @@ actor HeadlessSession {
   func relayOutputUntilTheProcessExits() async {
     for await output in process.output {
       switch output {
+      case .lineReadBefore(let line):
+        followWithoutRelaying(line)
+      case .caughtUp:
+        relayWhereTheSessionStands()
       case .line(let line):
         relay(line)
       case .exited(let status):
@@ -58,9 +64,34 @@ actor HeadlessSession {
     case .endSession:
       process.closeInput()
     default:
-      for line in translator.lines(for: command) {
-        process.write(line)
-      }
+      write(translator.lines(for: command), answering: command.answeredRequestID)
+    }
+  }
+
+  private func write(_ lines: [String], answering requestID: String?) {
+    for line in lines {
+      process.write(line)
+    }
+
+    let wroteAnAnswer = !lines.isEmpty
+    guard wroteAnAnswer, let requestID else { return }
+
+    process.noteAnsweredAsk(requestID)
+  }
+
+  // An earlier run of the app already relayed these lines, so they only bring the translator up to date.
+  private func followWithoutRelaying(_ line: String) {
+    guard let message = ClaudeWireMessage.parse(line: line) else { return }
+
+    _ = translator.events(for: message)
+  }
+
+  // An answer is written to Claude Code, not by it, so its log alone cannot say which asks are still open.
+  private func relayWhereTheSessionStands() {
+    translator.forgetAsks(answered: process.answeredAskIDs())
+
+    for event in translator.standingEvents {
+      events.yield(event)
     }
   }
 
@@ -73,6 +104,18 @@ actor HeadlessSession {
 
     for event in translator.events(for: message) {
       events.yield(event)
+    }
+  }
+}
+
+nonisolated extension AgentSessionCommand {
+  var answeredRequestID: String? {
+    switch self {
+    case .answerPermission(let requestID, _), .answerQuestion(let requestID, _), .answerPlan(let requestID, _):
+      requestID
+    case .message, .stopTurn, .takeBackMessage, .setModel, .setEffort, .setPermissionMode, .rename, .readUsage,
+      .endSession:
+      nil
     }
   }
 }

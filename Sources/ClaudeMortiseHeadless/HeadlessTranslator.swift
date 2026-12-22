@@ -25,15 +25,18 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var idOfMessageBeingTakenBack: String?
   // A sub-agent's call can end after the turn that started it, so a source waits for its call, not its turn.
   private var toDoReportSourcesByCallID: [String: ToDoReportSource] = [:]
-  private var runningSubagentIDs: Set<String> = []
+  private var runningSubagentsByID: [String: AgentSubagent] = [:]
   private var openAsksByRequestID: [String: ClaudeWireMessage.Ask] = [:]
   private var streamedTextByReplyID: [String: String] = [:]
   private var unfinishedReplyIDsByMessageID: [String: [String]] = [:]
   private var unstreamedReplyCount = 0
   private var unannouncedCallIDs: Set<String> = []
+  private var start: AgentSessionStart?
+  private var status: ClaudeStatus?
   private var model: String?
   private var effort: String?
   private var permissionMode: String?
+  private var isWaitingForTheIDOfTheConversationAClearStarted = false
 
   static let newMessageID: @Sendable () -> String = { UUID().uuidString.lowercased() }
 
@@ -165,8 +168,9 @@ nonisolated extension HeadlessTranslator {
 nonisolated extension HeadlessTranslator {
   mutating func events(for message: ClaudeWireMessage) -> [AgentSessionEvent] {
     switch message {
-    case .sessionStarted, .settingsApplied, .modelSet, .permissionMode, .turnOpened:
-      return settingEvents(for: message)
+    case .sessionStarted, .settingsApplied, .modelSet, .permissionMode, .turnOpened, .conversationCompacted,
+      .conversationCleared:
+      return eventsAboutTheSessionAsAWhole(for: message)
     case .ask(let ask):
       openAsksByRequestID[ask.requestID] = ask
       return [Self.askEvent(ask)]
@@ -176,7 +180,7 @@ nonisolated extension HeadlessTranslator {
     case .unsupportedRequest:
       return []
     case .sessionState(let state):
-      return Self.status(forSessionState: state).map { [.statusChanged($0)] } ?? []
+      return statusEvents(forSessionState: state)
     case .messageStepped(let messageID, let step):
       follow(step, of: messageID)
       return []
@@ -189,10 +193,10 @@ nonisolated extension HeadlessTranslator {
     case .toolResults(let results):
       return results.flatMap { toolEndEvents($0) }
     case .subagentStarted(let subagent):
-      runningSubagentIDs.insert(subagent.id)
+      runningSubagentsByID[subagent.id] = subagent
       return [.subagentStarted(subagent)]
     case .taskEnded(let id):
-      guard runningSubagentIDs.remove(id) != nil else { return [] }
+      guard runningSubagentsByID.removeValue(forKey: id) != nil else { return [] }
 
       return [.subagentEnded(id: id)]
     case .turnResult(let result):
@@ -203,9 +207,18 @@ nonisolated extension HeadlessTranslator {
     }
   }
 
-  private mutating func settingEvents(for message: ClaudeWireMessage) -> [AgentSessionEvent] {
+  private mutating func statusEvents(forSessionState state: String) -> [AgentSessionEvent] {
+    guard let status = Self.status(forSessionState: state) else { return [] }
+
+    self.status = status
+
+    return [.statusChanged(status)]
+  }
+
+  private mutating func eventsAboutTheSessionAsAWhole(for message: ClaudeWireMessage) -> [AgentSessionEvent] {
     switch message {
     case .sessionStarted(let start):
+      self.start = start
       permissionMode = start.permissionMode
       return [.started(start)]
     case .settingsApplied(let appliedModel, let effort):
@@ -213,14 +226,31 @@ nonisolated extension HeadlessTranslator {
 
       return change(\.model, to: startingModel, event: AgentSessionEvent.modelChanged)
         + change(\.effort, to: effort, event: AgentSessionEvent.effortChanged)
-    case .modelSet(let model), .turnOpened(let model):
+    case .modelSet(let model):
       return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
+    case .turnOpened(let model, let conversationID):
+      return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
+        + eventIfAClearStartedTheConversation(under: conversationID)
     case .permissionMode(let mode):
       return change(\.permissionMode, to: mode, event: AgentSessionEvent.permissionModeChanged)
+    case .conversationCompacted:
+      return [.conversationCompacted]
+    case .conversationCleared:
+      isWaitingForTheIDOfTheConversationAClearStarted = true
+      return []
     case .ask, .askWithdrawn, .unsupportedRequest, .sessionState, .messageStepped, .title, .textDelta, .assistant,
       .toolResults, .subagentStarted, .taskEnded, .turnResult, .usageLimits:
       return []
     }
+  }
+
+  // Claude Code names the conversation a clear starts only on the turn it opens next, never on the clear itself.
+  private mutating func eventIfAClearStartedTheConversation(under id: String?) -> [AgentSessionEvent] {
+    guard isWaitingForTheIDOfTheConversationAClearStarted, let id else { return [] }
+
+    isWaitingForTheIDOfTheConversationAClearStarted = false
+
+    return [.conversationStartedAfresh(id: id)]
   }
 
   // A message sent during a turn waits for its own, so only Claude Code knows whose turn is running.
@@ -325,6 +355,27 @@ nonisolated extension HeadlessTranslator {
     unfinishedReplyIDsByMessageID = [:]
     unstreamedReplyCount = 0
     unannouncedCallIDs = []
+  }
+}
+
+nonisolated extension HeadlessTranslator {
+  mutating func forgetAsks(answered requestIDs: [String]) {
+    for requestID in requestIDs {
+      openAsksByRequestID[requestID] = nil
+    }
+  }
+
+  // Sub-agents and asks are sorted, so an app that joins hears them in the same order every time.
+  var standingEvents: [AgentSessionEvent] {
+    let sessionFacts: [AgentSessionEvent] = [
+      start.map(AgentSessionEvent.started), model.map(AgentSessionEvent.modelChanged),
+      effort.map(AgentSessionEvent.effortChanged), permissionMode.map(AgentSessionEvent.permissionModeChanged),
+      status.map(AgentSessionEvent.statusChanged),
+    ].compactMap(\.self)
+    let subagents = runningSubagentsByID.values.sorted { $0.id < $1.id }.map(AgentSessionEvent.subagentStarted)
+    let asks = openAsksByRequestID.values.sorted { $0.requestID < $1.requestID }.map(Self.askEvent)
+
+    return sessionFacts + subagents + asks
   }
 }
 

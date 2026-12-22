@@ -45,6 +45,40 @@ struct HeadlessLaunchTests {
     #expect(HeadlessLaunch.claudeCommand(for: launch).last == "--resume=--verbose")
   }
 
+  @Test func extraArgumentsFollowTheEnginesOwnInTheOrderGiven() {
+    let launch = AgentSessionLaunch(
+      workingDirectory: Self.project,
+      permissionMode: "plan",
+      extraArguments: ["--append-system-prompt", "Report when done.", "--worktree", "fix-login"]
+    )
+
+    #expect(
+      HeadlessLaunch.claudeCommand(for: launch).suffix(6) == [
+        "--permission-mode", "plan", "--append-system-prompt", "Report when done.", "--worktree", "fix-login",
+      ]
+    )
+  }
+
+  @Test func aSessionWithAFolderStartsThroughTheLauncherThatKeepsItRunning() {
+    let folder = KeptSessionFolder(url: URL(filePath: "/tmp/sessions/one"))
+    let launch = AgentSessionLaunch(
+      workingDirectory: Self.project, conversation: .new(id: Self.sessionID), sessionFolder: folder.url
+    )
+
+    let process = HeadlessLaunch.process(for: launch, inheritedEnvironment: [:])
+
+    let launcherThenClaude = folder.launcherArguments() + HeadlessLaunch.claudeCommand(for: launch)
+
+    #expect(process.keptIn == folder)
+    #expect(Array(process.arguments.suffix(launcherThenClaude.count)) == launcherThenClaude)
+  }
+
+  @Test func aSessionWithNoFolderEndsWithItsApp() {
+    let launch = AgentSessionLaunch(workingDirectory: Self.project)
+
+    #expect(HeadlessLaunch.process(for: launch, inheritedEnvironment: [:]).keptIn == nil)
+  }
+
   @Test func theAccountFolderIsSetAfterTheShellStartsUpAndExtrasCannotChangeIt() {
     let launch = AgentSessionLaunch(
       workingDirectory: Self.project,

@@ -15,6 +15,27 @@ struct ClaudeWireMessageTests {
     #expect(ClaudeWireMessage.parse(line: shellCommand) == nil)
   }
 
+  @Test func aTurnsOpeningLineNamesItsModelAndItsConversation() {
+    let opening = #"{"type":"system","subtype":"init","model":"claude-opus-5-5","session_id":"0d676750"}"#
+
+    #expect(
+      ClaudeWireMessage.parse(line: opening) == .turnOpened(model: "claude-opus-5-5", conversationID: "0d676750"))
+  }
+
+  @Test func aCompactBoundaryIsACompactedConversation() {
+    let boundary =
+      #"{"type":"system","subtype":"compact_boundary","session_id":"6da82e17","#
+      + #""compact_metadata":{"trigger":"manual","pre_tokens":32,"post_tokens":2524}}"#
+
+    #expect(ClaudeWireMessage.parse(line: boundary) == .conversationCompacted)
+  }
+
+  @Test func aConversationResetIsAClearedConversation() {
+    let reset = #"{"type":"conversation_reset","trigger":"clear","session_id":"6da82e17"}"#
+
+    #expect(ClaudeWireMessage.parse(line: reset) == .conversationCleared)
+  }
+
   @Test func aMessagesStepsNameTheMessageAndOnlyKnownStepsAreRead() {
     let started = #"{"type":"command_lifecycle","command_uuid":"message-1","state":"started"}"#
     let queued = #"{"type":"command_lifecycle","command_uuid":"message-1","state":"queued"}"#

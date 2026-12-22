@@ -18,6 +18,8 @@ public nonisolated enum AgentSessionEvent: Equatable, Sendable {
   case effortChanged(String)
   case permissionModeChanged(String)
   case renamed(String)
+  case conversationCompacted
+  case conversationStartedAfresh(id: String)
   case usageChanged(AgentUsageLimit)
   case ended(AgentSessionEnd)
 }
