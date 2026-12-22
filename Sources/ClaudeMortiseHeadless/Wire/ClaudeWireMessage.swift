@@ -71,6 +71,7 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   case title(String)
   case turnOpened(model: String, conversationID: String?)
   case conversationCompacted
+  case conversationCleared
   case messageStepped(messageID: String, MessageStep)
   case textDelta(messageID: String, blockIndex: Int, text: String)
   case assistant(Assistant)
@@ -96,6 +97,7 @@ nonisolated extension ClaudeWireMessage {
     case "result": return turnResult(in: json)
     case "rate_limit_event": return usageWindowNotice(in: json)
     case "command_lifecycle": return messageStep(in: json)
+    case "conversation_reset": return .conversationCleared
     default: return nil
     }
   }

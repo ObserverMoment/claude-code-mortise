@@ -36,7 +36,7 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var model: String?
   private var effort: String?
   private var permissionMode: String?
-  private var conversationID: String?
+  private var isWaitingForTheIDOfTheConversationAClearStarted = false
 
   static let newMessageID: @Sendable () -> String = { UUID().uuidString.lowercased() }
 
@@ -168,7 +168,8 @@ nonisolated extension HeadlessTranslator {
 nonisolated extension HeadlessTranslator {
   mutating func events(for message: ClaudeWireMessage) -> [AgentSessionEvent] {
     switch message {
-    case .sessionStarted, .settingsApplied, .modelSet, .permissionMode, .turnOpened, .conversationCompacted:
+    case .sessionStarted, .settingsApplied, .modelSet, .permissionMode, .turnOpened, .conversationCompacted,
+      .conversationCleared:
       return eventsAboutTheSessionAsAWhole(for: message)
     case .ask(let ask):
       openAsksByRequestID[ask.requestID] = ask
@@ -229,25 +230,27 @@ nonisolated extension HeadlessTranslator {
       return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
     case .turnOpened(let model, let conversationID):
       return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
-        + eventIfTheConversationStartedAfresh(under: conversationID)
+        + eventIfAClearStartedTheConversation(under: conversationID)
     case .permissionMode(let mode):
       return change(\.permissionMode, to: mode, event: AgentSessionEvent.permissionModeChanged)
     case .conversationCompacted:
       return [.conversationCompacted]
+    case .conversationCleared:
+      isWaitingForTheIDOfTheConversationAClearStarted = true
+      return []
     case .ask, .askWithdrawn, .unsupportedRequest, .sessionState, .messageStepped, .title, .textDelta, .assistant,
       .toolResults, .subagentStarted, .taskEnded, .turnResult, .usageLimits:
       return []
     }
   }
 
-  // A clear carries on under a new id, and the app that started the session knows the one it began with.
-  private mutating func eventIfTheConversationStartedAfresh(under id: String?) -> [AgentSessionEvent] {
-    guard let id, id != conversationID else { return [] }
+  // Claude Code names the conversation a clear starts only on the turn it opens next, never on the clear itself.
+  private mutating func eventIfAClearStartedTheConversation(under id: String?) -> [AgentSessionEvent] {
+    guard isWaitingForTheIDOfTheConversationAClearStarted, let id else { return [] }
 
-    let isTheFirstIDHeard = conversationID == nil
-    conversationID = id
+    isWaitingForTheIDOfTheConversationAClearStarted = false
 
-    return isTheFirstIDHeard ? [] : [.conversationStartedAfresh(id: id)]
+    return [.conversationStartedAfresh(id: id)]
   }
 
   // A message sent during a turn waits for its own, so only Claude Code knows whose turn is running.

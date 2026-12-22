@@ -21,6 +21,12 @@ struct HeadlessSessionTests {
   static let running = #"{"type":"system","subtype":"session_state_changed","state":"running"}"#
   static let completedTurn = #"{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed"}"#
 
+  static let clear = #"{"type":"conversation_reset","trigger":"clear"}"#
+
+  static func turnOpening(underConversation conversationID: String) -> String {
+    #"{"type":"system","subtype":"init","model":"claude-opus-5-5","session_id":"\#(conversationID)"}"#
+  }
+
   static func ask(_ requestID: String) -> String {
     #"{"type":"control_request","request_id":"\#(requestID)","request":"#
       + #"{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"toolu_\#(requestID)","input":{"command":"ls"}}}"#
@@ -164,6 +170,20 @@ struct HeadlessSessionTests {
 
     await harness.session.send(.message("Hello"))
     #expect(await written.next() == ClaudeWireLine.userMessage("Hello", images: [], id: Self.messageID))
+  }
+
+  @Test func anAppThatJoinsHearsOnlyOfAClearNoAppReadBefore() async {
+    let harness = Self.harness(joiningARunningSession: true)
+    var events = harness.session.events.makeAsyncIterator()
+
+    harness.claudeSays.yield(.lineReadBefore(Self.clear))
+    harness.claudeSays.yield(.lineReadBefore(Self.turnOpening(underConversation: "second")))
+    harness.claudeSays.yield(.caughtUp)
+    harness.claudeSays.yield(.line(Self.clear))
+    harness.claudeSays.yield(.line(Self.turnOpening(underConversation: "third")))
+
+    #expect(await events.next() == .modelChanged("claude-opus-5-5"))
+    #expect(await events.next() == .conversationStartedAfresh(id: "third"))
   }
 
   @Test func anAnswerIsNotedSoAnAppThatJoinsLaterDoesNotAskAgain() async {

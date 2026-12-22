@@ -279,25 +279,36 @@ struct HeadlessTranslatorTests {
     #expect(anotherModel == [.modelChanged("claude-opus-5")])
   }
 
-  @Test func aTurnUnderANewConversationIDSaysTheConversationStartedAfresh() {
+  @Test func theTurnAfterAClearNamesTheConversationThatStartedAfresh() {
+    var translator = HeadlessTranslator()
+
+    let onTheClear = translator.events(for: .conversationCleared)
+    let onTheNextTurn = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "second"))
+    let onTheTurnAfter = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "second"))
+
+    #expect(onTheClear.isEmpty)
+    #expect(onTheNextTurn == [.modelChanged("claude-opus-5-5"), .conversationStartedAfresh(id: "second")])
+    #expect(onTheTurnAfter.isEmpty)
+  }
+
+  @Test func aClearSentAsAProcessesFirstMessageIsReportedFromTheLinesClaudeCodeWrites() {
+    var translator = HeadlessTranslator()
+    let linesOfAClearSentFirst = [
+      #"{"type":"system","subtype":"session_state_changed","state":"running","session_id":"first"}"#,
+      #"{"type":"conversation_reset","trigger":"clear","session_id":"first"}"#,
+      #"{"type":"system","subtype":"init","model":"claude-opus-5-5","session_id":"second"}"#,
+    ]
+
+    let events = linesOfAClearSentFirst.compactMap(ClaudeWireMessage.parse).flatMap { translator.events(for: $0) }
+
+    #expect(events.contains(.conversationStartedAfresh(id: "second")))
+  }
+
+  @Test func aTurnThatFollowsNoClearStartsNoConversationAfresh() {
     var translator = HeadlessTranslator()
     _ = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "first"))
 
-    let sameConversation = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "first"))
-    let afterAClear = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "second"))
-    let sameAgain = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "second"))
-
-    #expect(sameConversation.isEmpty)
-    #expect(afterAClear == [.conversationStartedAfresh(id: "second")])
-    #expect(sameAgain.isEmpty)
-  }
-
-  @Test func theConversationAnAppJoinsUnderIsNotOneStartedAfresh() {
-    var translator = HeadlessTranslator()
-
-    let firstTurnHeard = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "second"))
-
-    #expect(firstTurnHeard == [.modelChanged("claude-opus-5-5")])
+    #expect(translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "first")).isEmpty)
   }
 
   @Test func aCompactedConversationIsReported() {

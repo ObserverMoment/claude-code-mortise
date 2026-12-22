@@ -155,6 +155,26 @@ struct KeptLineProcessTests {
     #expect(await outputs.next() == .exited(status: SIGTERM))
   }
 
+  @Test func withNoAppLeftAWorkingSessionStaysHoweverMuchItHasWrittenSinceItSaidSo() async throws {
+    let folder = Self.newFolder()
+    let process = try Self.startOrJoin(in: folder)
+    var outputs = process.output.makeAsyncIterator()
+    let lineThatTellsOfNoState = String(repeating: "a", count: 2_000)
+
+    process.write(Self.running)
+    #expect(await outputs.next() == .line(Self.running))
+
+    try Self.leaveWithNoApp(folder)
+    await Self.exchange(
+      lineThatTellsOfNoState, with: process, readingFrom: &outputs,
+      for: Self.timeThatOutlastsSeveralChecksForTheApp
+    )
+
+    process.write(Self.idle)
+    #expect(await outputs.next() == .line(Self.idle))
+    #expect(await outputs.next() == .exited(status: SIGTERM))
+  }
+
   @Test func anIdleSessionStaysWhileItsAppLives() async throws {
     let folder = Self.newFolder()
     let process = try Self.startOrJoin(in: folder)

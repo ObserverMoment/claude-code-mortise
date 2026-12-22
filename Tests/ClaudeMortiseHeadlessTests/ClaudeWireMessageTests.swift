@@ -30,6 +30,12 @@ struct ClaudeWireMessageTests {
     #expect(ClaudeWireMessage.parse(line: boundary) == .conversationCompacted)
   }
 
+  @Test func aConversationResetIsAClearedConversation() {
+    let reset = #"{"type":"conversation_reset","trigger":"clear","session_id":"6da82e17"}"#
+
+    #expect(ClaudeWireMessage.parse(line: reset) == .conversationCleared)
+  }
+
   @Test func aMessagesStepsNameTheMessageAndOnlyKnownStepsAreRead() {
     let started = #"{"type":"command_lifecycle","command_uuid":"message-1","state":"started"}"#
     let queued = #"{"type":"command_lifecycle","command_uuid":"message-1","state":"queued"}"#

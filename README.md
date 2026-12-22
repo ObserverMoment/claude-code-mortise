@@ -401,7 +401,8 @@ await session.send(.message("Why does the widget flicker?"))
 - **Compacting and clearing**: `conversationCompacted` says Claude Code has summarised the conversation, by
   itself or after `/compact`, so tell it again anything it must not forget. `conversationStartedAfresh(id:)`
   says `/clear` has started a new conversation in the same session: resume that id from then on, not the one
-  the session began with.
+  the session began with. A clear that finishes after the app has gone is reported to an app that joins the
+  session, but not once the session has ended.
 - **Accounts** are config folders. `configDirectory` picks one, and `nil` is the default `~/.claude`.
 - **Extra arguments**: `extraArguments` go to Claude Code after the engine's own, in the order given, for example
   `["--append-system-prompt", rules]`. Do not repeat the engine's own (`-p`, the two formats, the permission prompt).
