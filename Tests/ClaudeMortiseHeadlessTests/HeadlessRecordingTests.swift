@@ -272,7 +272,7 @@ struct HeadlessRecordingTests {
     )
   }
 
-  @Test func aCommandLeftRunningIsBackgroundWorkUntilItEndsAndClaudeReportsBack() throws {
+  @Test func aCommandLeftRunningIsBackgroundWorkUntilItEndsAndOnlyThenDoesClaudeReportBack() throws {
     let events = try Recording(named: "background-command").eventsWhenTheEngineSends(
       [.message("SCENARIO:bg go"), .message("SCENARIO:text while it runs")]
     )

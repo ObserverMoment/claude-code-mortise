@@ -63,29 +63,35 @@ nonisolated struct KeptSessionFolder: Equatable, Sendable {
     may_still_be_starting() {
       [ ! -s "$folder/log" ] && [ "$checks_left_to_start" -gt 0 ]
     }
-    newest_line_not_searched_yet() {
-      tail -c "+$((from + 1))" "$folder/log" | grep "$1" | tail -n 1
+    newest_line_past() {
+      tail -c "+$(($1 + 1))" "$folder/log" | grep "$2" | tail -n 1
     }
     note_newest_state_and_tasks() {
       size=$(($(wc -c < "$folder/log")))
       from=$((bytes_searched > bytes_searched_again ? bytes_searched - bytes_searched_again : 0))
 
-      found=$(newest_line_not_searched_yet "$state_line")
+      found=$(newest_line_past "$from" "$state_line")
       [ -z "$found" ] || state=$found
 
-      found=$(newest_line_not_searched_yet "$tasks_line")
+      found=$(newest_line_past "$from" "$tasks_line")
       [ -z "$found" ] || tasks=$found
 
       bytes_searched=$size
     }
+    count_in_tasks() {
+      printf '%s\n' "$tasks" | grep -o "$1" | wc -l
+    }
+    is_background_work_running() {
+      [ $(($(count_in_tasks '"task_id":') - $(count_in_tasks '"ambient":true'))) -gt 0 ]
+    }
     is_idle() {
       note_newest_state_and_tasks
+
       case $state in
         *'"state":"running"'* | *'"state":"requires_action"'*) return 1 ;;
       esac
-      case $tasks in
-        *'"tasks":[{'*) return 1 ;;
-      esac
+
+      ! is_background_work_running
     }
 
     is_the_newest_launch || exit 0

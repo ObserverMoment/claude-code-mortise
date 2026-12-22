@@ -202,8 +202,8 @@ nonisolated extension HeadlessTranslator {
       return [.subagentStarted(subagent)]
     case .taskEnded(let id):
       return taskEndEvents(id)
-    case .backgroundTasksChanged(let anyRunning):
-      return backgroundWorkEvents(anyRunning: anyRunning)
+    case .backgroundTasksChanged(let isWorkRunning):
+      return backgroundWorkEvents(isRunning: isWorkRunning)
     case .turnResult(let result):
       forgetTurn()
       return [.turnEnded(Self.outcome(of: result))]
@@ -218,12 +218,11 @@ nonisolated extension HeadlessTranslator {
     return [.subagentEnded(id: id)]
   }
 
-  private mutating func backgroundWorkEvents(anyRunning: Bool) -> [AgentSessionEvent] {
-    guard isBackgroundWorkRunning != anyRunning else { return [] }
+  private mutating func backgroundWorkEvents(isRunning: Bool) -> [AgentSessionEvent] {
+    guard isBackgroundWorkRunning != isRunning else { return [] }
 
-    isBackgroundWorkRunning = anyRunning
-
-    return [.backgroundWorkChanged(isRunning: anyRunning)]
+    isBackgroundWorkRunning = isRunning
+    return [.backgroundWorkChanged(isRunning: isRunning)]
   }
 
   private mutating func statusEvents(forSessionState state: String) -> [AgentSessionEvent] {

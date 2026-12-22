@@ -15,13 +15,16 @@ struct ClaudeWireMessageTests {
     #expect(ClaudeWireMessage.parse(line: shellCommand) == nil)
   }
 
-  @Test func theListOfBackgroundTasksSaysWhetherAnyRuns() {
-    let oneCommand =
-      #"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b3","task_type":"local_bash"}]}"#
-    let none = #"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#
+  @Test(arguments: [
+    (#"[]"#, false),
+    (#"[{"task_id":"b3","task_type":"local_bash"}]"#, true),
+    (#"[{"task_id":"m1","task_type":"dream","ambient":true}]"#, false),
+    (#"[{"task_id":"m1","task_type":"dream","ambient":true},{"task_id":"b3","task_type":"local_bash"}]"#, true),
+  ])
+  func aBackgroundTaskIsWorkUnlessClaudeCodeRunsItForItself(tasks: String, isWorkRunning: Bool) {
+    let change = #"{"type":"system","subtype":"background_tasks_changed","tasks":\#(tasks)}"#
 
-    #expect(ClaudeWireMessage.parse(line: oneCommand) == .backgroundTasksChanged(anyRunning: true))
-    #expect(ClaudeWireMessage.parse(line: none) == .backgroundTasksChanged(anyRunning: false))
+    #expect(ClaudeWireMessage.parse(line: change) == .backgroundTasksChanged(isWorkRunning: isWorkRunning))
   }
 
   @Test func aTurnsOpeningLineNamesItsModelAndItsConversation() {

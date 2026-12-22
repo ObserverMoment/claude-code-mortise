@@ -11,6 +11,8 @@ struct KeptLineProcessTests {
   static let aCommandRunsInTheBackground =
     #"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b3","task_type":"local_bash"}]}"#
   static let nothingRunsInTheBackground = #"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#
+  static let onlyClaudeCodesOwnTaskRunsInTheBackground =
+    #"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"m1","ambient":true}]}"#
   static let secondsBetweenChecksForTheApp = "0.1"
   static let timeThatOutlastsSeveralChecksForTheApp: Duration = .milliseconds(600)
   static let checksThatOutlastAnyStartUpHere = "50"
@@ -178,7 +180,8 @@ struct KeptLineProcessTests {
     #expect(await outputs.next() == .exited(status: SIGTERM))
   }
 
-  @Test func withNoAppLeftAnIdleSessionStaysUntilItsBackgroundCommandEnds() async throws {
+  @Test(arguments: [nothingRunsInTheBackground, onlyClaudeCodesOwnTaskRunsInTheBackground])
+  func withNoAppLeftAnIdleSessionStaysUntilItsBackgroundCommandEnds(tasksOnceItHasEnded: String) async throws {
     let folder = Self.newFolder()
     let process = try Self.startOrJoin(in: folder)
     var outputs = process.output.makeAsyncIterator()
@@ -191,8 +194,8 @@ struct KeptLineProcessTests {
       Self.idle, with: process, readingFrom: &outputs, for: Self.timeThatOutlastsSeveralChecksForTheApp
     )
 
-    process.write(Self.nothingRunsInTheBackground)
-    #expect(await outputs.next() == .line(Self.nothingRunsInTheBackground))
+    process.write(tasksOnceItHasEnded)
+    #expect(await outputs.next() == .line(tasksOnceItHasEnded))
     #expect(await outputs.next() == .exited(status: SIGTERM))
   }
 
