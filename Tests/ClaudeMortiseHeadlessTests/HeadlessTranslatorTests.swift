@@ -132,19 +132,58 @@ struct HeadlessTranslatorTests {
 
     #expect(refusal == [.permissionModeRefused("bypassPermissions")])
     #expect(sameRefusalAgain.isEmpty)
-    #expect(translator.standingEvents.contains(.permissionModeChanged("default")))
   }
 
-  @Test func eachOfTwoPermissionModesAskedForGetsItsOwnAnswer() {
+  @Test func aRefusedPermissionModeLeavesTheModeTheSessionIsInStanding() {
+    var translator = HeadlessTranslator()
+    let start = AgentSessionStart(permissionMode: "default")
+    _ = translator.events(for: .sessionStarted(start))
+    _ = translator.lines(for: .setPermissionMode("bypassPermissions"))
+
+    _ = translator.events(for: .requestRefused(requestID: "mortise-1"))
+
+    #expect(translator.standingEvents == [.started(start), .permissionModeChanged("default")])
+  }
+
+  @Test func twoRefusedPermissionModesAreEachReported() {
     var translator = HeadlessTranslator()
     _ = translator.lines(for: .setPermissionMode("auto"))
-    _ = translator.lines(for: .setPermissionMode("plan"))
+    _ = translator.lines(for: .setPermissionMode("bypassPermissions"))
 
-    let answers =
+    let refusals =
       translator.events(for: .requestRefused(requestID: "mortise-1"))
-      + translator.events(for: .permissionModeSet("plan", requestID: "mortise-2"))
+      + translator.events(for: .requestRefused(requestID: "mortise-2"))
 
-    #expect(answers == [.permissionModeRefused("auto"), .permissionModeChanged("plan")])
+    #expect(refusals == [.permissionModeRefused("auto"), .permissionModeRefused("bypassPermissions")])
+  }
+
+  @Test func aPermissionModeRefusedAfterAnotherWasTakenIsStillReported() {
+    var translator = HeadlessTranslator()
+    _ = translator.lines(for: .setPermissionMode("plan"))
+    _ = translator.lines(for: .setPermissionMode("bypassPermissions"))
+
+    _ = translator.events(for: .permissionModeSet("plan", requestID: "mortise-1"))
+    let refusal = translator.events(for: .requestRefused(requestID: "mortise-2"))
+
+    #expect(refusal == [.permissionModeRefused("bypassPermissions")])
+  }
+
+  @Test func aSessionThatTakesAnotherModeThanAskedForRefusesTheOneAskedForAndReportsItsOwn() {
+    var translator = HeadlessTranslator()
+    _ = translator.lines(for: .setPermissionMode("auto"))
+
+    let answer = translator.events(for: .permissionModeSet("default", requestID: "mortise-1"))
+
+    #expect(answer == [.permissionModeRefused("auto"), .permissionModeChanged("default")])
+    #expect(translator.standingEvents == [.permissionModeChanged("default")])
+  }
+
+  @Test func aPermissionModeReplyToARequestThisEngineDidNotSendIsReportedAsAChange() {
+    var translator = HeadlessTranslator()
+
+    let answer = translator.events(for: .permissionModeSet("plan", requestID: "never-sent"))
+
+    #expect(answer == [.permissionModeChanged("plan")])
   }
 
   @Test func aRefusalOfARequestThatAskedForNoPermissionModeReportsNothing() {
@@ -171,7 +210,6 @@ struct HeadlessTranslatorTests {
     _ = translator.events(for: .permissionModeSet("plan", requestID: "mortise-1"))
 
     #expect(translator.events(for: .permissionMode("plan")).isEmpty)
-    #expect(translator.standingEvents == [.permissionModeChanged("plan")])
   }
 
   @Test func requestsAreNumberedInTheOrderTheyAreSent() {

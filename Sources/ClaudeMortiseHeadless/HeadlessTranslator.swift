@@ -39,7 +39,7 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var model: String?
   private var effort: String?
   private var permissionMode: String?
-  private var permissionModesAskedByRequestID: [String: String] = [:]
+  private var permissionModesAskedForByRequestID: [String: String] = [:]
   private var isWaitingForTheIDOfTheConversationAClearStarted = false
 
   static let newMessageID: @Sendable () -> String = { UUID().uuidString.lowercased() }
@@ -117,7 +117,7 @@ nonisolated extension HeadlessTranslator {
 
   private mutating func permissionModeRequest(_ mode: String) -> String {
     let requestID = nextControlRequestID()
-    permissionModesAskedByRequestID[requestID] = mode
+    permissionModesAskedForByRequestID[requestID] = mode
 
     return ClaudeWireLine.request(id: requestID, ClaudeWireLine.setPermissionMode(mode))
   }
@@ -265,9 +265,9 @@ nonisolated extension HeadlessTranslator {
     case .permissionMode(let mode):
       return change(\.permissionMode, to: mode, event: AgentSessionEvent.permissionModeChanged)
     case .permissionModeSet(let mode, let requestID):
-      return answerToAPermissionModeRequest(requestID, nowIn: mode)
+      return eventsAnswering(permissionModeRequest: requestID, withTheModeNowSet: mode)
     case .requestRefused(let requestID):
-      return permissionModesAskedByRequestID.removeValue(forKey: requestID).map { [.permissionModeRefused($0)] } ?? []
+      return eventsRefusing(permissionModeRequest: requestID)
     case .conversationCompacted:
       return [.conversationCompacted]
     case .conversationCleared:
@@ -280,13 +280,21 @@ nonisolated extension HeadlessTranslator {
   }
 
   // An app that asked for a mode waits for its answer, also when the session was in that mode already.
-  private mutating func answerToAPermissionModeRequest(
-    _ requestID: String, nowIn mode: String
+  private mutating func eventsAnswering(
+    permissionModeRequest requestID: String, withTheModeNowSet mode: String
   ) -> [AgentSessionEvent] {
-    permissionModesAskedByRequestID[requestID] = nil
+    let modeAskedFor = permissionModesAskedForByRequestID.removeValue(forKey: requestID)
     permissionMode = mode
 
-    return [.permissionModeChanged(mode)]
+    guard let modeAskedFor, modeAskedFor != mode else { return [.permissionModeChanged(mode)] }
+
+    return [.permissionModeRefused(modeAskedFor), .permissionModeChanged(mode)]
+  }
+
+  private mutating func eventsRefusing(permissionModeRequest requestID: String) -> [AgentSessionEvent] {
+    guard let modeAskedFor = permissionModesAskedForByRequestID.removeValue(forKey: requestID) else { return [] }
+
+    return [.permissionModeRefused(modeAskedFor)]
   }
 
   // Claude Code names the conversation a clear starts only on the turn it opens next, never on the clear itself.
