@@ -16,7 +16,7 @@ struct HeadlessSessionTests {
 
   static let launch = AgentSessionLaunch(workingDirectory: URL(filePath: "/tmp/project"), model: "claude-haiku-5-5")
   static let messageID = "11111111-1111-4111-8111-111111111111"
-  static let messageStartedItsTurn =
+  static let messageTakenUp =
     #"{"type":"command_lifecycle","command_uuid":"11111111-1111-4111-8111-111111111111","state":"started"}"#
   static let running = #"{"type":"system","subtype":"session_state_changed","state":"running"}"#
   static let completedTurn = #"{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed"}"#
@@ -98,8 +98,9 @@ struct HeadlessSessionTests {
     var events = harness.session.events.makeAsyncIterator()
 
     await harness.session.send(.message("Hello"))
-    harness.claudeSays.yield(.line(Self.messageStartedItsTurn))
+    harness.claudeSays.yield(.line(Self.messageTakenUp))
     harness.claudeSays.yield(.line(Self.running))
+    #expect(await events.next() == .messageTakenUp("Hello", opensTurn: true))
     #expect(await events.next() == .statusChanged(.busy))
 
     await harness.session.send(.takeBackMessage)

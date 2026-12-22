@@ -345,7 +345,7 @@ struct HeadlessTranslatorTests {
   @Test func theMessageTakenBackIsTheOneWhoseTurnIsRunningNotOneQueuedBehindIt() {
     var translator = HeadlessTranslator(makeMessageID: MessageIDs(["runs-its-turn", "queued-behind-it"]).next)
     _ = translator.lines(for: .message("First"))
-    _ = translator.events(for: .messageStepped(messageID: "runs-its-turn", .startedItsTurn))
+    _ = translator.events(for: .messageStepped(messageID: "runs-its-turn", .takenUp))
     _ = translator.lines(for: .message("Second"))
 
     let stop = translator.lines(for: .takeBackMessage)
@@ -358,10 +358,10 @@ struct HeadlessTranslatorTests {
 
   @Test func aQueuedMessageIsTakenBackOnceItsOwnTurnRuns() {
     var translator = HeadlessTranslator()
-    _ = translator.events(for: .messageStepped(messageID: "first", .startedItsTurn))
+    _ = translator.events(for: .messageStepped(messageID: "first", .takenUp))
     _ = translator.events(for: Self.stoppedTurn)
     _ = translator.events(for: .messageStepped(messageID: "first", .completed))
-    _ = translator.events(for: .messageStepped(messageID: "queued", .startedItsTurn))
+    _ = translator.events(for: .messageStepped(messageID: "queued", .takenUp))
 
     _ = translator.lines(for: .takeBackMessage)
 
@@ -387,9 +387,66 @@ struct HeadlessTranslatorTests {
     #expect(translator.linesAnswering(Self.stoppedTurn).isEmpty)
   }
 
+  @Test func aMessageIsReportedOnceClaudeTakesItUpAndNotWhenItIsDropped() {
+    var translator = HeadlessTranslator(makeMessageID: MessageIDs(["taken-up", "dropped"]).next)
+    _ = translator.lines(for: .message("Fix the tests"))
+    _ = translator.lines(for: .message("Then the docs"))
+
+    #expect(
+      translator.events(for: .messageStepped(messageID: "taken-up", .takenUp)) == [
+        .messageTakenUp("Fix the tests", opensTurn: true)
+      ]
+    )
+    #expect(translator.events(for: .messageStepped(messageID: "taken-up", .completed)).isEmpty)
+    #expect(translator.events(for: .messageStepped(messageID: "dropped", .cancelled)).isEmpty)
+  }
+
+  @Test func aMessageThisAppDidNotSendIsNotReported() {
+    var translator = HeadlessTranslator()
+
+    #expect(translator.events(for: .messageStepped(messageID: "sent-by-another-app", .takenUp)).isEmpty)
+  }
+
+  @Test func onlyTheFirstMessageTakenUpSinceTheLastTurnEndedOpensATurn() {
+    var translator = HeadlessTranslator(makeMessageID: MessageIDs(["first", "second", "third"]).next)
+    for text in ["First", "Second", "Third"] { _ = translator.lines(for: .message(text)) }
+
+    let first = translator.events(for: .messageStepped(messageID: "first", .takenUp))
+    let second = translator.events(for: .messageStepped(messageID: "second", .takenUp))
+    _ = translator.events(for: Self.stoppedTurn)
+    let third = translator.events(for: .messageStepped(messageID: "third", .takenUp))
+
+    #expect(first == [.messageTakenUp("First", opensTurn: true)])
+    #expect(second == [.messageTakenUp("Second", opensTurn: false)])
+    #expect(third == [.messageTakenUp("Third", opensTurn: true)])
+  }
+
+  @Test func aMessageJoinsATurnTheSessionStartedByItself() {
+    var translator = HeadlessTranslator(makeMessageID: MessageIDs(["joins"]).next)
+    _ = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: nil))
+    _ = translator.lines(for: .message("Then the docs"))
+
+    #expect(
+      translator.events(for: .messageStepped(messageID: "joins", .takenUp)) == [
+        .messageTakenUp("Then the docs", opensTurn: false)
+      ]
+    )
+  }
+
+  @Test func nothingIsCutOnceAnotherMessageHasJoinedTheTurn() {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: .messageStepped(messageID: "opened-the-turn", .takenUp))
+    _ = translator.events(for: .messageStepped(messageID: "joined-it", .takenUp))
+
+    let stop = translator.lines(for: .takeBackMessage)
+
+    #expect(stop.map(Self.request(in:)) == [ClaudeWireLine.interrupt])
+    #expect(translator.linesAnswering(Self.stoppedTurn).isEmpty)
+  }
+
   @Test func aTakeBackIsForgottenOnceAnotherMessageIsSent() {
     var translator = HeadlessTranslator()
-    _ = translator.events(for: .messageStepped(messageID: "first", .startedItsTurn))
+    _ = translator.events(for: .messageStepped(messageID: "first", .takenUp))
     _ = translator.lines(for: .takeBackMessage)
     _ = translator.lines(for: .message("Second"))
 
@@ -399,7 +456,7 @@ struct HeadlessTranslatorTests {
   @Test(arguments: [ClaudeWireMessage.MessageStep.completed, .cancelled])
   func aMessageWhoseTurnIsOverIsNotTakenBack(lastStep: ClaudeWireMessage.MessageStep) {
     var translator = HeadlessTranslator()
-    _ = translator.events(for: .messageStepped(messageID: "first", .startedItsTurn))
+    _ = translator.events(for: .messageStepped(messageID: "first", .takenUp))
     _ = translator.events(for: .messageStepped(messageID: "first", lastStep))
     _ = translator.lines(for: .takeBackMessage)
 

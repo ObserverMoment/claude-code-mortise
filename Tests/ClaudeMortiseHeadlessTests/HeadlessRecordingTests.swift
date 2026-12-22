@@ -326,7 +326,13 @@ struct HeadlessRecordingTests {
       .message("SCENARIO:text after the take-back"),
     ])
 
-    #expect(events.filter(\.isTurnEnd) == [.turnEnded(.completed), .turnEnded(.stopped), .turnEnded(.completed)])
+    #expect(
+      events.filter { $0.isMessageTakenUp || $0.isTurnEnd } == [
+        .messageTakenUp("SCENARIO:slow please", opensTurn: true), .turnEnded(.completed),
+        .messageTakenUp("SCENARIO:stall please", opensTurn: true), .turnEnded(.stopped),
+        .messageTakenUp("SCENARIO:text after the take-back", opensTurn: true), .turnEnded(.completed),
+      ]
+    )
   }
 
   @Test func takingBackAMessageClaudeAlreadyAnsweredStillLetsTheNextMessageRun() throws {
@@ -410,6 +416,23 @@ struct HeadlessRecordingTests {
       ]
     )
   }
+
+  @Test func aMessageSentWhileAToolRunsJoinsTheRunningTurn() throws {
+    let events = try Recording(named: "message-joins-turn").eventsWhenTheEngineSends(
+      [.message("SCENARIO:bashslow go"), .message("SCENARIO:text sent in the middle")],
+      answering: Answer.permission(.allowOnce)
+    )
+
+    #expect(
+      events.filter { $0.isMessageTakenUp || $0.isToolEvent || $0.isTurnEnd } == [
+        .messageTakenUp("SCENARIO:bashslow go", opensTurn: true),
+        .toolStarted(AgentToolCall(id: "toolu_fixture_01", name: "Bash", detail: "sleep 4; touch made.txt")),
+        .toolEnded(callID: "toolu_fixture_01", succeeded: true),
+        .messageTakenUp("SCENARIO:text sent in the middle", opensTurn: false),
+        .turnEnded(.completed),
+      ]
+    )
+  }
 }
 
 enum Answer {
@@ -448,6 +471,10 @@ extension AgentSessionEvent {
     case .toolStarted, .toolEnded: true
     default: false
     }
+  }
+
+  var isMessageTakenUp: Bool {
+    if case .messageTakenUp = self { true } else { false }
   }
 
   var isTurnEnd: Bool {

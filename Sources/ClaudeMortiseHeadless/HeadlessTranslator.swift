@@ -23,6 +23,8 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var sentControlRequestCount = 0
   private var idOfMessageRunningItsTurn: String?
   private var idOfMessageBeingTakenBack: String?
+  private var textsOfMessagesNotTakenUpByID: [String: String] = [:]
+  private var isTurnOpen = false
   // A sub-agent's call can end after the turn that started it, so a source waits for its call, not its turn.
   private var toDoReportSourcesByCallID: [String: ToDoReportSource] = [:]
   private var runningSubagentsByID: [String: AgentSubagent] = [:]
@@ -98,7 +100,10 @@ nonisolated extension HeadlessTranslator {
   private mutating func userMessage(_ text: String, images: [AgentImage]) -> String {
     idOfMessageBeingTakenBack = nil
 
-    return ClaudeWireLine.userMessage(text, images: images, id: makeMessageID())
+    let id = makeMessageID()
+    textsOfMessagesNotTakenUpByID[id] = text
+
+    return ClaudeWireLine.userMessage(text, images: images, id: id)
   }
 
   // Claude Code refuses to cut a conversation mid-turn, so the cut waits for the stopped turn's result.
@@ -182,8 +187,7 @@ nonisolated extension HeadlessTranslator {
     case .sessionState(let state):
       return statusEvents(forSessionState: state)
     case .messageStepped(let messageID, let step):
-      follow(step, of: messageID)
-      return []
+      return follow(step, of: messageID)
     case .title(let title):
       return [.renamed(title)]
     case .textDelta(let messageID, let blockIndex, let text):
@@ -229,6 +233,7 @@ nonisolated extension HeadlessTranslator {
     case .modelSet(let model):
       return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
     case .turnOpened(let model, let conversationID):
+      isTurnOpen = true
       return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
         + eventIfAClearStartedTheConversation(under: conversationID)
     case .permissionMode(let mode):
@@ -253,15 +258,19 @@ nonisolated extension HeadlessTranslator {
     return [.conversationStartedAfresh(id: id)]
   }
 
-  // A message sent during a turn waits for its own, so only Claude Code knows whose turn is running.
-  private mutating func follow(_ step: ClaudeWireMessage.MessageStep, of messageID: String) {
-    switch step {
-    case .startedItsTurn:
-      idOfMessageRunningItsTurn = messageID
-    case .completed, .cancelled:
-      guard idOfMessageRunningItsTurn == messageID else { return }
+  // A message sent during a turn joins that turn or waits for its own, and only Claude Code knows which.
+  private mutating func follow(_ step: ClaudeWireMessage.MessageStep, of messageID: String) -> [AgentSessionEvent] {
+    let text = textsOfMessagesNotTakenUpByID.removeValue(forKey: messageID)
 
-      idOfMessageRunningItsTurn = nil
+    switch step {
+    case .takenUp:
+      let opensTurn = !isTurnOpen
+      isTurnOpen = true
+      idOfMessageRunningItsTurn = opensTurn ? messageID : nil
+      return text.map { [.messageTakenUp($0, opensTurn: opensTurn)] } ?? []
+    case .completed, .cancelled:
+      if idOfMessageRunningItsTurn == messageID { idOfMessageRunningItsTurn = nil }
+      return []
     }
   }
 
@@ -351,6 +360,7 @@ nonisolated extension HeadlessTranslator {
   }
 
   private mutating func forgetTurn() {
+    isTurnOpen = false
     streamedTextByReplyID = [:]
     unfinishedReplyIDsByMessageID = [:]
     unstreamedReplyCount = 0
