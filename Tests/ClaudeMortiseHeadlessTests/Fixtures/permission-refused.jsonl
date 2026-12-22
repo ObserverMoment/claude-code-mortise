@@ -1,0 +1,10 @@
+{"dir":"in","msg":{"type":"control_request","request_id":"mortise-1","request":{"subtype":"initialize"}}}
+{"dir":"in","msg":{"type":"control_request","request_id":"mortise-2","request":{"subtype":"get_settings"}}}
+{"dir":"out","msg":{"type":"control_response","response":{"subtype":"success","request_id":"mortise-2","response":{"effective":{},"sources":[],"served_settings_state":"ineligible","applied":{"model":"claude-opus-5-6","effort":"medium","advisor":null,"ultracode":false,"ultracodeRequested":false,"ultracodeAvailable":true,"ultrathinkAvailable":false,"outsideFileToolReadsBlocked":false,"outsideFileToolWritesBlocked":false,"outsideBlocksCountLaunchFoldersOnly":false,"launchEnvLeftOwnFilesInPlace":false,"apiProvider":"firstParty"}}}}}
+{"dir":"in","msg":{"type":"control_request","request_id":"mortise-3","request":{"subtype":"set_permission_mode","mode":"bypassPermissions"}}}
+{"dir":"out","msg":{"type":"control_response","response":{"subtype":"error","request_id":"mortise-3","error":"Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions","error_code":"bypass_not_launched"}}}
+{"dir":"in","msg":{"type":"control_request","request_id":"mortise-4","request":{"subtype":"set_permission_mode","mode":"plan"}}}
+{"dir":"out","msg":{"type":"control_response","response":{"subtype":"success","request_id":"mortise-4","response":{"mode":"plan"}}}}
+{"dir":"out","msg":{"type":"system","subtype":"status","status":null,"permissionMode":"plan","uuid":"d0fa739c-c2fc-49a8-b582-6f8aa9a9b337","session_id":"02f50453-f528-4baf-b91c-295aaeeaf9bb","written_at":"2026-12-22T21:46:25.046Z"}}
+{"dir":"in","msg":{"type":"control_request","request_id":"mortise-5","request":{"subtype":"set_permission_mode","mode":"plan"}}}
+{"dir":"out","msg":{"type":"control_response","response":{"subtype":"success","request_id":"mortise-5","response":{"mode":"plan"}}}}

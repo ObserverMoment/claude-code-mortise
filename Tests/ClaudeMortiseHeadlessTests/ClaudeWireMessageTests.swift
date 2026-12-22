@@ -146,6 +146,30 @@ struct ClaudeWireMessageTests {
     )
   }
 
+  @Test func aRefusedRequestIsNamedByItsID() {
+    let line =
+      #"{"type":"control_response","response":{"subtype":"error","request_id":"mortise-3","#
+      + #""error":"Cannot set permission mode","error_code":"bypass_not_launched"}}"#
+
+    #expect(ClaudeWireMessage.parse(line: line) == .requestRefused(requestID: "mortise-3"))
+  }
+
+  @Test func aPermissionModeReplyCarriesTheModeAndTheRequestItAnswers() {
+    let line =
+      #"{"type":"control_response","response":{"subtype":"success","request_id":"mortise-4","#
+      + #""response":{"mode":"plan"}}}"#
+
+    #expect(ClaudeWireMessage.parse(line: line) == .permissionModeSet("plan", requestID: "mortise-4"))
+  }
+
+  @Test(arguments: [
+    #"{"type":"control_response","response":{"subtype":"error","error":"Cannot set permission mode"}}"#,
+    #"{"type":"control_response","response":{"subtype":"success","response":{"mode":"plan"}}}"#,
+  ])
+  func aRefusalOrAPermissionModeReplyThatNamesNoRequestIsNotRead(line: String) {
+    #expect(ClaudeWireMessage.parse(line: line) == nil)
+  }
+
   @Test func aRequestThatIsNotAToolAskIsMarkedUnsupported() {
     let line = #"{"type":"control_request","request_id":"req-9","request":{"subtype":"elicitation"}}"#
 

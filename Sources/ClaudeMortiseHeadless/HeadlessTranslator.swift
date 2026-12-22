@@ -39,6 +39,7 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var model: String?
   private var effort: String?
   private var permissionMode: String?
+  private var permissionModesAskedForByRequestID: [String: String] = [:]
   private var isWaitingForTheIDOfTheConversationAClearStarted = false
 
   static let newMessageID: @Sendable () -> String = { UUID().uuidString.lowercased() }
@@ -72,7 +73,7 @@ nonisolated extension HeadlessTranslator {
     case .setEffort(let effort):
       [controlRequest(ClaudeWireLine.setEffort(effort)), controlRequest(ClaudeWireLine.readSettings)]
     case .setPermissionMode(let mode):
-      [controlRequest(ClaudeWireLine.setPermissionMode(mode))]
+      [permissionModeRequest(mode)]
     case .rename(let title):
       [controlRequest(ClaudeWireLine.rename(title))]
     case .readUsage:
@@ -114,10 +115,21 @@ nonisolated extension HeadlessTranslator {
     return [controlRequest(ClaudeWireLine.interrupt)]
   }
 
+  private mutating func permissionModeRequest(_ mode: String) -> String {
+    let requestID = nextControlRequestID()
+    permissionModesAskedForByRequestID[requestID] = mode
+
+    return ClaudeWireLine.request(id: requestID, ClaudeWireLine.setPermissionMode(mode))
+  }
+
   private mutating func controlRequest(_ request: WireJSON) -> String {
+    ClaudeWireLine.request(id: nextControlRequestID(), request)
+  }
+
+  private mutating func nextControlRequestID() -> String {
     sentControlRequestCount += 1
 
-    return ClaudeWireLine.request(id: "mortise-\(sentControlRequestCount)", request)
+    return "mortise-\(sentControlRequestCount)"
   }
 
   private mutating func answerLines(
@@ -174,8 +186,8 @@ nonisolated extension HeadlessTranslator {
 nonisolated extension HeadlessTranslator {
   mutating func events(for message: ClaudeWireMessage) -> [AgentSessionEvent] {
     switch message {
-    case .sessionStarted, .settingsApplied, .modelSet, .permissionMode, .turnOpened, .conversationCompacted,
-      .conversationCleared:
+    case .sessionStarted, .settingsApplied, .modelSet, .permissionMode, .permissionModeSet, .requestRefused,
+      .turnOpened, .conversationCompacted, .conversationCleared:
       return eventsAboutTheSessionAsAWhole(for: message)
     case .ask(let ask):
       openAsksByRequestID[ask.requestID] = ask
@@ -252,6 +264,10 @@ nonisolated extension HeadlessTranslator {
         + eventIfAClearStartedTheConversation(under: conversationID)
     case .permissionMode(let mode):
       return change(\.permissionMode, to: mode, event: AgentSessionEvent.permissionModeChanged)
+    case .permissionModeSet(let mode, let requestID):
+      return eventsAnswering(permissionModeRequest: requestID, withTheModeNowSet: mode)
+    case .requestRefused(let requestID):
+      return eventsRefusing(permissionModeRequest: requestID)
     case .conversationCompacted:
       return [.conversationCompacted]
     case .conversationCleared:
@@ -261,6 +277,24 @@ nonisolated extension HeadlessTranslator {
       .toolResults, .subagentStarted, .taskEnded, .backgroundTasksChanged, .turnResult, .usageLimits:
       return []
     }
+  }
+
+  // An app that asked for a mode waits for its answer, also when the session was in that mode already.
+  private mutating func eventsAnswering(
+    permissionModeRequest requestID: String, withTheModeNowSet mode: String
+  ) -> [AgentSessionEvent] {
+    let modeAskedFor = permissionModesAskedForByRequestID.removeValue(forKey: requestID)
+    permissionMode = mode
+
+    guard let modeAskedFor, modeAskedFor != mode else { return [.permissionModeChanged(mode)] }
+
+    return [.permissionModeRefused(modeAskedFor), .permissionModeChanged(mode)]
+  }
+
+  private mutating func eventsRefusing(permissionModeRequest requestID: String) -> [AgentSessionEvent] {
+    guard let modeAskedFor = permissionModesAskedForByRequestID.removeValue(forKey: requestID) else { return [] }
+
+    return [.permissionModeRefused(modeAskedFor)]
   }
 
   // Claude Code names the conversation a clear starts only on the turn it opens next, never on the clear itself.

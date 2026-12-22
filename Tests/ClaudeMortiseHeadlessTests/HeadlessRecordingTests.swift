@@ -385,6 +385,22 @@ struct HeadlessRecordingTests {
     )
   }
 
+  @Test func aRefusedPermissionModeIsReportedAndEveryOtherOneAskedForIsAnswered() throws {
+    let events = try Recording(named: "permission-refused").eventsWhenTheEngineSends([
+      .setPermissionMode("bypassPermissions"),
+      .setPermissionMode("plan"),
+      .setPermissionMode("plan"),
+    ])
+
+    #expect(
+      events.afterStartUp == [
+        .permissionModeRefused("bypassPermissions"),
+        .permissionModeChanged("plan"),
+        .permissionModeChanged("plan"),
+      ]
+    )
+  }
+
   @Test func settingsChangesAreReportedBackOnce() throws {
     let events = try Recording(named: "settings").eventsWhenTheEngineSends([
       .setModel("claude-haiku-5-5"),

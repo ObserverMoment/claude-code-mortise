@@ -188,7 +188,8 @@ final class HeadlessModel {
     case .turnEnded(let outcome): turnEnded(outcome)
     case .subagentStarted(let subagent): subagentStarted(subagent)
     case .subagentEnded(let id): toolEnded(id, succeeded: true)
-    case .messageTakenUp, .toDoChanged, .backgroundWorkChanged, .conversationCompacted, .conversationStartedAfresh:
+    case .messageTakenUp, .toDoChanged, .backgroundWorkChanged, .conversationCompacted, .conversationStartedAfresh,
+      .permissionModeRefused:
       return
     case .started, .statusChanged, .modelChanged, .effortChanged, .permissionModeChanged, .renamed, .usageChanged,
       .ended:
@@ -208,7 +209,7 @@ final class HeadlessModel {
     case .ended(let end): sessionEnded(end)
     case .messageTakenUp, .replyText, .toolStarted, .toolEnded, .toDoChanged, .subagentStarted, .subagentEnded,
       .backgroundWorkChanged, .permissionRequested, .questionAsked, .planProposed, .requestWithdrawn, .turnEnded,
-      .conversationCompacted, .conversationStartedAfresh:
+      .conversationCompacted, .conversationStartedAfresh, .permissionModeRefused:
       return
     }
   }
