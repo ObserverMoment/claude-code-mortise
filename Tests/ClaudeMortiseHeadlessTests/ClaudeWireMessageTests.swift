@@ -15,6 +15,15 @@ struct ClaudeWireMessageTests {
     #expect(ClaudeWireMessage.parse(line: shellCommand) == nil)
   }
 
+  @Test func theListOfBackgroundTasksSaysWhetherAnyRuns() {
+    let oneCommand =
+      #"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b3","task_type":"local_bash"}]}"#
+    let none = #"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#
+
+    #expect(ClaudeWireMessage.parse(line: oneCommand) == .backgroundTasksChanged(anyRunning: true))
+    #expect(ClaudeWireMessage.parse(line: none) == .backgroundTasksChanged(anyRunning: false))
+  }
+
   @Test func aTurnsOpeningLineNamesItsModelAndItsConversation() {
     let opening = #"{"type":"system","subtype":"init","model":"claude-opus-5-5","session_id":"0d676750"}"#
 

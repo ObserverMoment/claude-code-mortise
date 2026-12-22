@@ -388,6 +388,8 @@ await session.send(.message("Why does the widget flicker?"))
   the task a `TaskCreate` call saved (`{"task":{"id":…,"subject":…}}`).
 - **Sub-agents**: `subagentStarted` and `subagentEnded` bracket each sub-agent. A tool call it makes names it in
   `subagentID`, and its own words stay out of `replyText`.
+- **Background work**: `backgroundWorkChanged` says whether a command or sub-agent that Claude left running is
+  still at work. The status between turns is idle either way, and it is sent again once the last of them ends.
 - **Asks** arrive as `permissionRequested`, `questionAsked` and `planProposed`, each with a request id. Answer
   with `answerPermission`, `answerQuestion` or `answerPlan` and that id. `requestWithdrawn` means Claude Code
   took the ask back, for example after `stopTurn`. A permission request shows the whole command or path, and
@@ -415,16 +417,16 @@ await session.send(.message("Why does the widget flicker?"))
 - **Outliving the app**: give the launch a `sessionFolder`, one folder per session, and Claude Code keeps working
   when the app quits or crashes. It reads its input from a named pipe in the folder and appends its output to a log
   there. Start the same launch again and the session is joined, not restarted: the app first hears where the
-  session stands (`started`, the model, effort and permission mode, the status, sub-agents still running, requests
-  still unanswered) and then everything Claude Code wrote after the last line an app read. Ask
+  session stands (`started`, the model, effort and permission mode, background work, the status, sub-agents still
+  running, requests still unanswered) and then everything Claude Code wrote after the last line an app read. Ask
   `findsRunningSession(folder)` before starting to learn whether there is one to join. With no app left, a session
-  ends itself once it is idle: a turn that is running finishes first, a session waiting for an answer waits, and a
-  session that never ran a turn counts as idle. A session that has written nothing yet is given a minute, so one
-  still starting up reads the message sent to it. A session sent `.endSession`, or whose `events` nobody reads any
-  more, is stopped with `SIGTERM`, so it ends with `ended(.exited(status: 15))`. One app holds a folder at a time:
-  a start while another running app holds it ends at once with `ended(.failedToStart(reason))`. An app that died
-  halfway through writing a line leaves a mark in the folder, and the next start ends that session and starts it
-  afresh, so resume the conversation then.
+  ends itself once it is idle: a turn or a background command that is running finishes first, a session waiting for
+  an answer waits, and a session that never ran a turn counts as idle. A session that has written nothing yet is
+  given a minute, so one still starting up reads the message sent to it. A session sent `.endSession`, or whose
+  `events` nobody reads any more, is stopped with `SIGTERM`, so it ends with `ended(.exited(status: 15))`. One app
+  holds a folder at a time: a start while another running app holds it ends at once with
+  `ended(.failedToStart(reason))`. An app that died halfway through writing a line leaves a mark in the folder, and
+  the next start ends that session and starts it afresh, so resume the conversation then.
 
 The session starts through the user's login shell, so Claude Code's tools see the same `PATH` as a terminal.
 

@@ -78,6 +78,7 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   case toolResults([ToolResult])
   case subagentStarted(AgentSubagent)
   case taskEnded(id: String)
+  case backgroundTasksChanged(anyRunning: Bool)
   case turnResult(TurnResult)
   case usageLimits([AgentUsageLimit])
 }
@@ -137,6 +138,7 @@ nonisolated extension ClaudeWireMessage {
     case "session_title_changed": json["title"]?.string.map(ClaudeWireMessage.title)
     case "task_started": subagentStarted(in: json)
     case "task_notification": json["task_id"]?.string.map(ClaudeWireMessage.taskEnded)
+    case "background_tasks_changed": json["tasks"]?.array.map { .backgroundTasksChanged(anyRunning: !$0.isEmpty) }
     default: nil
     }
   }

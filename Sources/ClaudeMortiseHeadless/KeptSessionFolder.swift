@@ -37,6 +37,7 @@ nonisolated struct KeptSessionFolder: Equatable, Sendable {
     unset \#(launchIDVariable)
 
     state_line='"subtype":"session_state_changed"'
+    tasks_line='"subtype":"background_tasks_changed"'
     idle_checks_before_ending=2
     bytes_searched=0
     bytes_searched_again=4096
@@ -62,19 +63,28 @@ nonisolated struct KeptSessionFolder: Equatable, Sendable {
     may_still_be_starting() {
       [ ! -s "$folder/log" ] && [ "$checks_left_to_start" -gt 0 ]
     }
-    note_newest_state() {
+    newest_line_not_searched_yet() {
+      tail -c "+$((from + 1))" "$folder/log" | grep "$1" | tail -n 1
+    }
+    note_newest_state_and_tasks() {
       size=$(($(wc -c < "$folder/log")))
       from=$((bytes_searched > bytes_searched_again ? bytes_searched - bytes_searched_again : 0))
 
-      found=$(tail -c "+$((from + 1))" "$folder/log" | grep "$state_line" | tail -n 1)
+      found=$(newest_line_not_searched_yet "$state_line")
       [ -z "$found" ] || state=$found
+
+      found=$(newest_line_not_searched_yet "$tasks_line")
+      [ -z "$found" ] || tasks=$found
 
       bytes_searched=$size
     }
     is_idle() {
-      note_newest_state
+      note_newest_state_and_tasks
       case $state in
         *'"state":"running"'* | *'"state":"requires_action"'*) return 1 ;;
+      esac
+      case $tasks in
+        *'"tasks":[{'*) return 1 ;;
       esac
     }
 

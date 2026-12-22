@@ -28,7 +28,7 @@ struct HeadlessTranslatorTests {
     )
   }
 
-  @Test func whereASessionStandsIsItsStartSettingsStatusSubagentsAndOpenAsks() {
+  @Test func whereASessionStandsIsItsStartSettingsBackgroundWorkStatusSubagentsAndOpenAsks() {
     var translator = HeadlessTranslator()
     let start = AgentSessionStart(permissionMode: "default")
     let subagent = AgentSubagent(id: "task-1", type: "general-purpose")
@@ -38,7 +38,8 @@ struct HeadlessTranslatorTests {
     let pastMessages: [ClaudeWireMessage] = [
       .sessionStarted(start), .settingsApplied(model: "claude-haiku-5-5", effort: "low"), .permissionMode("plan"),
       .sessionState("running"), .subagentStarted(subagent), .subagentStarted(AgentSubagent(id: "task-0")),
-      .taskEnded(id: "task-0"), answeredAsk, Self.permissionAsk, .sessionState("requires_action"),
+      .taskEnded(id: "task-0"), .backgroundTasksChanged(anyRunning: true), answeredAsk, Self.permissionAsk,
+      .sessionState("requires_action"),
     ]
 
     #expect(translator.standingEvents == [])
@@ -51,7 +52,7 @@ struct HeadlessTranslatorTests {
     #expect(
       translator.standingEvents == [
         .started(start), .modelChanged("claude-haiku-5-5"), .effortChanged("low"), .permissionModeChanged("plan"),
-        .statusChanged(.needsInput), .subagentStarted(subagent),
+        .backgroundWorkChanged(isRunning: true), .statusChanged(.needsInput), .subagentStarted(subagent),
       ] + translator.events(for: Self.permissionAsk)
     )
   }
@@ -521,6 +522,17 @@ struct HeadlessTranslatorTests {
     #expect(translator.events(for: .subagentStarted(subagent)) == [.subagentStarted(subagent)])
     #expect(translator.events(for: .taskEnded(id: "agent-7")) == [.subagentEnded(id: "agent-7")])
     #expect(translator.events(for: .taskEnded(id: "agent-7")).isEmpty)
+  }
+
+  @Test func backgroundWorkIsReportedOnlyWhenItStartsAndWhenItsLastTaskEnds() {
+    var translator = HeadlessTranslator()
+
+    #expect(translator.events(for: .backgroundTasksChanged(anyRunning: false)).isEmpty)
+    #expect(
+      translator.events(for: .backgroundTasksChanged(anyRunning: true)) == [.backgroundWorkChanged(isRunning: true)])
+    #expect(translator.events(for: .backgroundTasksChanged(anyRunning: true)).isEmpty)
+    #expect(
+      translator.events(for: .backgroundTasksChanged(anyRunning: false)) == [.backgroundWorkChanged(isRunning: false)])
   }
 
   @Test func endingTheSessionSendsNoLine() {

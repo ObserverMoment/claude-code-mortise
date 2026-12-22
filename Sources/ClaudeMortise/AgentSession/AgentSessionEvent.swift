@@ -10,6 +10,7 @@ public nonisolated enum AgentSessionEvent: Equatable, Sendable {
   case toDoChanged(reportJSON: String)
   case subagentStarted(AgentSubagent)
   case subagentEnded(id: String)
+  case backgroundWorkChanged(isRunning: Bool)
   case permissionRequested(AgentPermissionRequest)
   case questionAsked(AgentQuestionRequest)
   case planProposed(AgentPlanProposal)

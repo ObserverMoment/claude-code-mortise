@@ -8,6 +8,9 @@ struct KeptLineProcessTests {
   static let idle = #"{"type":"system","subtype":"session_state_changed","state":"idle"}"#
   static let running = #"{"type":"system","subtype":"session_state_changed","state":"running"}"#
   static let waitingForAnAnswer = #"{"type":"system","subtype":"session_state_changed","state":"requires_action"}"#
+  static let aCommandRunsInTheBackground =
+    #"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b3","task_type":"local_bash"}]}"#
+  static let nothingRunsInTheBackground = #"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#
   static let secondsBetweenChecksForTheApp = "0.1"
   static let timeThatOutlastsSeveralChecksForTheApp: Duration = .milliseconds(600)
   static let checksThatOutlastAnyStartUpHere = "50"
@@ -172,6 +175,24 @@ struct KeptLineProcessTests {
 
     process.write(Self.idle)
     #expect(await outputs.next() == .line(Self.idle))
+    #expect(await outputs.next() == .exited(status: SIGTERM))
+  }
+
+  @Test func withNoAppLeftAnIdleSessionStaysUntilItsBackgroundCommandEnds() async throws {
+    let folder = Self.newFolder()
+    let process = try Self.startOrJoin(in: folder)
+    var outputs = process.output.makeAsyncIterator()
+
+    process.write(Self.aCommandRunsInTheBackground)
+    #expect(await outputs.next() == .line(Self.aCommandRunsInTheBackground))
+
+    try Self.leaveWithNoApp(folder)
+    await Self.exchange(
+      Self.idle, with: process, readingFrom: &outputs, for: Self.timeThatOutlastsSeveralChecksForTheApp
+    )
+
+    process.write(Self.nothingRunsInTheBackground)
+    #expect(await outputs.next() == .line(Self.nothingRunsInTheBackground))
     #expect(await outputs.next() == .exited(status: SIGTERM))
   }
 
