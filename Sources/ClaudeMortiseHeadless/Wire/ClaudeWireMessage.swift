@@ -78,6 +78,7 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   case toolResults([ToolResult])
   case subagentStarted(AgentSubagent)
   case taskEnded(id: String)
+  case backgroundTasksChanged(isWorkRunning: Bool)
   case turnResult(TurnResult)
   case usageLimits([AgentUsageLimit])
 }
@@ -137,6 +138,7 @@ nonisolated extension ClaudeWireMessage {
     case "session_title_changed": json["title"]?.string.map(ClaudeWireMessage.title)
     case "task_started": subagentStarted(in: json)
     case "task_notification": json["task_id"]?.string.map(ClaudeWireMessage.taskEnded)
+    case "background_tasks_changed": backgroundTasksChanged(in: json)
     default: nil
     }
   }
@@ -147,6 +149,13 @@ nonisolated extension ClaudeWireMessage {
     guard json["task_type"]?.string == subagentTaskType, let id = json["task_id"]?.string else { return nil }
 
     return .subagentStarted(AgentSubagent(id: id, type: json["subagent_type"]?.string))
+  }
+
+  // Claude Code marks a task as ambient when it is no activity, such as its own housekeeping, and asks not to show it.
+  private static func backgroundTasksChanged(in json: WireJSON) -> ClaudeWireMessage? {
+    json["tasks"]?.array.map { tasks in
+      .backgroundTasksChanged(isWorkRunning: tasks.contains { $0["ambient"]?.bool != true })
+    }
   }
 
   private static func textDelta(in json: WireJSON) -> ClaudeWireMessage? {

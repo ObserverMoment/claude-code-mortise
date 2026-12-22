@@ -28,6 +28,7 @@ nonisolated struct HeadlessTranslator: Sendable {
   // A sub-agent's call can end after the turn that started it, so a source waits for its call, not its turn.
   private var toDoReportSourcesByCallID: [String: ToDoReportSource] = [:]
   private var runningSubagentsByID: [String: AgentSubagent] = [:]
+  private var isBackgroundWorkRunning = false
   private var openAsksByRequestID: [String: ClaudeWireMessage.Ask] = [:]
   private var streamedTextByReplyID: [String: String] = [:]
   private var unfinishedReplyIDsByMessageID: [String: [String]] = [:]
@@ -200,15 +201,28 @@ nonisolated extension HeadlessTranslator {
       runningSubagentsByID[subagent.id] = subagent
       return [.subagentStarted(subagent)]
     case .taskEnded(let id):
-      guard runningSubagentsByID.removeValue(forKey: id) != nil else { return [] }
-
-      return [.subagentEnded(id: id)]
+      return taskEndEvents(id)
+    case .backgroundTasksChanged(let isWorkRunning):
+      return backgroundWorkEvents(isRunning: isWorkRunning)
     case .turnResult(let result):
       forgetTurn()
       return [.turnEnded(Self.outcome(of: result))]
     case .usageLimits(let limits):
       return limits.map(AgentSessionEvent.usageChanged)
     }
+  }
+
+  private mutating func taskEndEvents(_ id: String) -> [AgentSessionEvent] {
+    guard runningSubagentsByID.removeValue(forKey: id) != nil else { return [] }
+
+    return [.subagentEnded(id: id)]
+  }
+
+  private mutating func backgroundWorkEvents(isRunning: Bool) -> [AgentSessionEvent] {
+    guard isBackgroundWorkRunning != isRunning else { return [] }
+
+    isBackgroundWorkRunning = isRunning
+    return [.backgroundWorkChanged(isRunning: isRunning)]
   }
 
   private mutating func statusEvents(forSessionState state: String) -> [AgentSessionEvent] {
@@ -244,7 +258,7 @@ nonisolated extension HeadlessTranslator {
       isWaitingForTheIDOfTheConversationAClearStarted = true
       return []
     case .ask, .askWithdrawn, .unsupportedRequest, .sessionState, .messageStepped, .title, .textDelta, .assistant,
-      .toolResults, .subagentStarted, .taskEnded, .turnResult, .usageLimits:
+      .toolResults, .subagentStarted, .taskEnded, .backgroundTasksChanged, .turnResult, .usageLimits:
       return []
     }
   }
@@ -380,6 +394,7 @@ nonisolated extension HeadlessTranslator {
     let sessionFacts: [AgentSessionEvent] = [
       start.map(AgentSessionEvent.started), model.map(AgentSessionEvent.modelChanged),
       effort.map(AgentSessionEvent.effortChanged), permissionMode.map(AgentSessionEvent.permissionModeChanged),
+      isBackgroundWorkRunning ? .backgroundWorkChanged(isRunning: true) : nil,
       status.map(AgentSessionEvent.statusChanged),
     ].compactMap(\.self)
     let subagents = runningSubagentsByID.values.sorted { $0.id < $1.id }.map(AgentSessionEvent.subagentStarted)

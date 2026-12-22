@@ -258,12 +258,41 @@ struct HeadlessRecordingTests {
       events.afterStartUp.withoutTextStillStreaming == [
         .statusChanged(.busy),
         .toolStarted(AgentToolCall(id: "toolu_fixture_12", name: "Task", detail: "Sub job")),
+        .backgroundWorkChanged(isRunning: true),
         .subagentStarted(AgentSubagent(id: "a2a5fa477ccab4929", type: "general-purpose")),
         .toolEnded(callID: "toolu_fixture_12", succeeded: true),
         .replyText(AgentReplyText(id: "msg_fixture_24/0", text: "All done. ", isComplete: true)),
         .turnEnded(.completed),
         .subagentEnded(id: "a2a5fa477ccab4929"),
+        .backgroundWorkChanged(isRunning: false),
         .replyText(AgentReplyText(id: "msg_fixture_26/0", text: "ok ", isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+      ]
+    )
+  }
+
+  @Test func aCommandLeftRunningIsBackgroundWorkUntilItEndsAndOnlyThenDoesClaudeReportBack() throws {
+    let events = try Recording(named: "background-command").eventsWhenTheEngineSends(
+      [.message("SCENARIO:bg go"), .message("SCENARIO:text while it runs")]
+    )
+
+    #expect(
+      events.afterStartUp.withoutTextStillStreaming == [
+        .statusChanged(.busy),
+        .toolStarted(AgentToolCall(id: "toolu_fixture_01", name: "Bash", detail: "sleep 12; echo recorded")),
+        .backgroundWorkChanged(isRunning: true),
+        .toolEnded(callID: "toolu_fixture_01", succeeded: true),
+        .replyText(AgentReplyText(id: "msg_fixture_02/0", text: "All done. ", isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+        .statusChanged(.busy),
+        .replyText(AgentReplyText(id: "msg_fixture_03/0", text: Self.fakeReply, isComplete: true)),
+        .turnEnded(.completed),
+        .statusChanged(.idle),
+        .backgroundWorkChanged(isRunning: false),
+        .statusChanged(.busy),
+        .replyText(AgentReplyText(id: "msg_fixture_04/0", text: "ok ", isComplete: true)),
         .turnEnded(.completed),
         .statusChanged(.idle),
       ]
