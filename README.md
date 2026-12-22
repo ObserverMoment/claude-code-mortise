@@ -398,6 +398,10 @@ await session.send(.message("Why does the widget flicker?"))
   `percentUsed` from 0 to 100. The session also reports `usageChanged` by itself, with the window and reset
   time but no figure, so keep the last figure shown. Not every plan has a 5-hour window.
 - **Resuming** takes `.resumed(idOrName:)`, so a session can be picked up by its readable name.
+- **Compacting and clearing**: `conversationCompacted` says Claude Code has summarised the conversation, by
+  itself or after `/compact`, so tell it again anything it must not forget. `conversationStartedAfresh(id:)`
+  says `/clear` has started a new conversation in the same session: resume that id from then on, not the one
+  the session began with.
 - **Accounts** are config folders. `configDirectory` picks one, and `nil` is the default `~/.claude`.
 - **Extra arguments**: `extraArguments` go to Claude Code after the engine's own, in the order given, for example
   `["--append-system-prompt", rules]`. Do not repeat the engine's own (`-p`, the two formats, the permission prompt).
@@ -411,7 +415,8 @@ await session.send(.message("Why does the widget flicker?"))
   still unanswered) and then everything Claude Code wrote after the last line an app read. Ask
   `findsRunningSession(folder)` before starting to learn whether there is one to join. With no app left, a session
   ends itself once it is idle: a turn that is running finishes first, a session waiting for an answer waits, and a
-  session that never ran a turn counts as idle. A session sent `.endSession`, or whose `events` nobody reads any
+  session that never ran a turn counts as idle. A session that has written nothing yet is given a minute, so one
+  still starting up reads the message sent to it. A session sent `.endSession`, or whose `events` nobody reads any
   more, is stopped with `SIGTERM`, so it ends with `ended(.exited(status: 15))`. One app holds a folder at a time:
   a start while another running app holds it ends at once with `ended(.failedToStart(reason))`. An app that died
   halfway through writing a line leaves a mark in the folder, and the next start ends that session and starts it

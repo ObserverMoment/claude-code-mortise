@@ -69,7 +69,8 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   case sessionState(String)
   case permissionMode(String)
   case title(String)
-  case turnOpened(model: String)
+  case turnOpened(model: String, conversationID: String?)
+  case conversationCompacted
   case messageStepped(messageID: String, MessageStep)
   case textDelta(messageID: String, blockIndex: Int, text: String)
   case assistant(Assistant)
@@ -127,7 +128,8 @@ nonisolated extension ClaudeWireMessage {
 
   private static func systemMessage(in json: WireJSON) -> ClaudeWireMessage? {
     switch json["subtype"]?.string {
-    case "init": json["model"]?.string.map(ClaudeWireMessage.turnOpened)
+    case "init": json["model"]?.string.map { .turnOpened(model: $0, conversationID: json["session_id"]?.string) }
+    case "compact_boundary": .conversationCompacted
     case "session_state_changed": json["state"]?.string.map(ClaudeWireMessage.sessionState)
     case "status": json["permissionMode"]?.string.map(ClaudeWireMessage.permissionMode)
     case "session_title_changed": json["title"]?.string.map(ClaudeWireMessage.title)

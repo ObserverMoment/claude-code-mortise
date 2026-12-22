@@ -10,22 +10,33 @@ struct KeptLineProcessTests {
   static let waitingForAnAnswer = #"{"type":"system","subtype":"session_state_changed","state":"requires_action"}"#
   static let secondsBetweenChecksForTheApp = "0.1"
   static let timeThatOutlastsSeveralChecksForTheApp: Duration = .milliseconds(600)
+  static let checksThatOutlastAnyStartUpHere = "50"
+  static let secondsOfASlowShellStartUp = "0.3"
+  static let timeThatOutlastsTheSlowShellStartUp: Duration = .milliseconds(600)
 
   static func newFolder() -> KeptSessionFolder {
     KeptSessionFolder(url: URL(filePath: NSTemporaryDirectory()).appending(path: "kept-\(UUID().uuidString)"))
   }
 
   static let sessionThatEchoesItsInbox = ["cat"]
+  static let sessionThatTakesSeveralChecksToStart = ["/bin/sh", "-c", "sleep 0.6; exec cat"]
+
+  static func sessionThatNotesItsStart(in notes: URL) -> [String] {
+    ["/bin/sh", "-c", #"echo started >> "$1"; exec cat"#, "session", notes.path(percentEncoded: false)]
+  }
 
   static func startOrJoin(
     in folder: KeptSessionFolder,
     session: [String] = sessionThatEchoesItsInbox,
-    afterAShellStartUpOf secondsOfStartUp: String = "0"
+    afterAShellStartUpOf secondsOfStartUp: String = "0",
+    givenToStart checksGivenToStart: String = checksThatOutlastAnyStartUpHere
   ) throws -> LineProcess {
     let shellStartUp = ["/bin/sh", "-c", #"sleep "$1"; shift; exec "$@""#, "start-up", secondsOfStartUp]
     let launcher =
       Self.signalsUnblocked + shellStartUp
-      + folder.launcherArguments(pauseBetweenChecks: secondsBetweenChecksForTheApp)
+      + folder.launcherArguments(
+        pauseBetweenChecks: secondsBetweenChecksForTheApp, checksGivenToStart: checksGivenToStart
+      )
 
     return try LineProcessClient.live.start(
       LineProcessLaunch(
@@ -131,6 +142,9 @@ struct KeptLineProcessTests {
     let process = try Self.startOrJoin(in: folder)
     var outputs = process.output.makeAsyncIterator()
 
+    process.write(Self.running)
+    #expect(await outputs.next() == .line(Self.running))
+
     try Self.leaveWithNoApp(folder)
     await Self.exchange(
       Self.running, with: process, readingFrom: &outputs, for: Self.timeThatOutlastsSeveralChecksForTheApp
@@ -212,10 +226,50 @@ struct KeptLineProcessTests {
     #expect(await outputs.next() == .exited(status: SIGTERM))
   }
 
+  @Test func withNoAppLeftASessionStillStartingReadsTheMessageThatWaitsForIt() async throws {
+    let folder = Self.newFolder()
+    let process = try Self.startOrJoin(in: folder, session: Self.sessionThatTakesSeveralChecksToStart)
+    var outputs = process.output.makeAsyncIterator()
+
+    try Self.leaveWithNoApp(folder)
+    process.write(Self.running)
+
+    #expect(await outputs.next() == .line(Self.running))
+
+    process.terminate()
+    #expect(await outputs.next() == .exited(status: SIGTERM))
+  }
+
+  @Test func withNoAppLeftASessionThatWritesNothingEndsItselfOnceItsTimeToStartIsUp() async throws {
+    let folder = Self.newFolder()
+    let process = try Self.startOrJoin(in: folder, givenToStart: "3")
+    var outputs = process.output.makeAsyncIterator()
+
+    try Self.leaveWithNoApp(folder)
+
+    #expect(await outputs.next() == .exited(status: SIGTERM))
+  }
+
+  @Test func aSessionWhoseFolderALaterStartTookEndsItself() async throws {
+    let folder = Self.newFolder()
+    let process = try Self.startOrJoin(in: folder)
+    var outputs = process.output.makeAsyncIterator()
+
+    process.write("one")
+    #expect(await outputs.next() == .line("one"))
+
+    try Data("a later launch\n".utf8).write(to: folder.newestLaunchFile, options: .atomic)
+
+    #expect(await outputs.next() == .exited(status: SIGTERM))
+  }
+
   @Test func aSessionWaitingForAnAnswerStaysWithNoAppLeft() async throws {
     let folder = Self.newFolder()
     let process = try Self.startOrJoin(in: folder)
     var outputs = process.output.makeAsyncIterator()
+
+    process.write(Self.waitingForAnAnswer)
+    #expect(await outputs.next() == .line(Self.waitingForAnAnswer))
 
     try Self.leaveWithNoApp(folder)
     await Self.exchange(
@@ -229,7 +283,7 @@ struct KeptLineProcessTests {
 
   @Test func aSessionStoppedWhileItsShellStartsUpNeverStarts() async throws {
     let folder = Self.newFolder()
-    let process = try Self.startOrJoin(in: folder, afterAShellStartUpOf: "0.3")
+    let process = try Self.startOrJoin(in: folder, afterAShellStartUpOf: Self.secondsOfASlowShellStartUp)
     var outputs = process.output.makeAsyncIterator()
 
     process.terminate()
@@ -239,12 +293,18 @@ struct KeptLineProcessTests {
     #expect(FileManager.default.fileExists(atPath: folder.sessionProcessIDFile.path(percentEncoded: false)) == false)
   }
 
-  @Test func aSecondStartWhileTheFirstStartsUpLeavesOneSession() async throws {
+  @Test func aSecondStartWhileTheFirstStartsUpLeavesOneSessionThatReadsOnlyItsOwnLines() async throws {
     let folder = Self.newFolder()
-    let firstStart = try Self.startOrJoin(in: folder, afterAShellStartUpOf: "0.3")
-    var readByTheFirstStart = firstStart.output.makeAsyncIterator()
+    let startsNoted = URL(filePath: NSTemporaryDirectory()).appending(path: "starts-\(UUID().uuidString)")
+    let session = Self.sessionThatNotesItsStart(in: startsNoted)
 
-    let secondStart = try Self.startOrJoin(in: folder)
+    let firstStart = try Self.startOrJoin(
+      in: folder, session: session, afterAShellStartUpOf: Self.secondsOfASlowShellStartUp
+    )
+    var readByTheFirstStart = firstStart.output.makeAsyncIterator()
+    firstStart.write("for the first start")
+
+    let secondStart = try Self.startOrJoin(in: folder, session: session)
     var readByTheSecondStart = secondStart.output.makeAsyncIterator()
     secondStart.write("one")
 
@@ -252,8 +312,10 @@ struct KeptLineProcessTests {
     #expect(await readByTheSecondStart.next() == .line("one"))
 
     firstStart.terminate()
-    secondStart.write("two")
-    #expect(await readByTheSecondStart.next() == .line("two"))
+    await Self.exchange(
+      "two", with: secondStart, readingFrom: &readByTheSecondStart, for: Self.timeThatOutlastsTheSlowShellStartUp
+    )
+    #expect(try String(contentsOf: startsNoted, encoding: .utf8) == "started\n")
 
     secondStart.terminate()
     #expect(await readByTheSecondStart.next() == .exited(status: SIGTERM))

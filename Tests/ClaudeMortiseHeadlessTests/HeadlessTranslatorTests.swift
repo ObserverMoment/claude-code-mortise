@@ -270,10 +270,40 @@ struct HeadlessTranslatorTests {
 
   @Test func aTurnOnAnotherModelReportsTheChange() {
     var translator = HeadlessTranslator()
-    _ = translator.events(for: .turnOpened(model: "claude-opus-5-5"))
+    _ = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: nil))
 
-    #expect(translator.events(for: .turnOpened(model: "claude-opus-5-5")).isEmpty)
-    #expect(translator.events(for: .turnOpened(model: "claude-opus-5")) == [.modelChanged("claude-opus-5")])
+    let sameModel = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: nil))
+    let anotherModel = translator.events(for: .turnOpened(model: "claude-opus-5", conversationID: nil))
+
+    #expect(sameModel.isEmpty)
+    #expect(anotherModel == [.modelChanged("claude-opus-5")])
+  }
+
+  @Test func aTurnUnderANewConversationIDSaysTheConversationStartedAfresh() {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "first"))
+
+    let sameConversation = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "first"))
+    let afterAClear = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "second"))
+    let sameAgain = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "second"))
+
+    #expect(sameConversation.isEmpty)
+    #expect(afterAClear == [.conversationStartedAfresh(id: "second")])
+    #expect(sameAgain.isEmpty)
+  }
+
+  @Test func theConversationAnAppJoinsUnderIsNotOneStartedAfresh() {
+    var translator = HeadlessTranslator()
+
+    let firstTurnHeard = translator.events(for: .turnOpened(model: "claude-opus-5-5", conversationID: "second"))
+
+    #expect(firstTurnHeard == [.modelChanged("claude-opus-5-5")])
+  }
+
+  @Test func aCompactedConversationIsReported() {
+    var translator = HeadlessTranslator()
+
+    #expect(translator.events(for: .conversationCompacted) == [.conversationCompacted])
   }
 
   @Test func eachUsageLimitIsPassedOn() {

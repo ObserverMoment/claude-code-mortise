@@ -36,6 +36,7 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var model: String?
   private var effort: String?
   private var permissionMode: String?
+  private var conversationID: String?
 
   static let newMessageID: @Sendable () -> String = { UUID().uuidString.lowercased() }
 
@@ -167,8 +168,8 @@ nonisolated extension HeadlessTranslator {
 nonisolated extension HeadlessTranslator {
   mutating func events(for message: ClaudeWireMessage) -> [AgentSessionEvent] {
     switch message {
-    case .sessionStarted, .settingsApplied, .modelSet, .permissionMode, .turnOpened:
-      return settingEvents(for: message)
+    case .sessionStarted, .settingsApplied, .modelSet, .permissionMode, .turnOpened, .conversationCompacted:
+      return eventsAboutTheSessionAsAWhole(for: message)
     case .ask(let ask):
       openAsksByRequestID[ask.requestID] = ask
       return [Self.askEvent(ask)]
@@ -213,7 +214,7 @@ nonisolated extension HeadlessTranslator {
     return [.statusChanged(status)]
   }
 
-  private mutating func settingEvents(for message: ClaudeWireMessage) -> [AgentSessionEvent] {
+  private mutating func eventsAboutTheSessionAsAWhole(for message: ClaudeWireMessage) -> [AgentSessionEvent] {
     switch message {
     case .sessionStarted(let start):
       self.start = start
@@ -224,14 +225,29 @@ nonisolated extension HeadlessTranslator {
 
       return change(\.model, to: startingModel, event: AgentSessionEvent.modelChanged)
         + change(\.effort, to: effort, event: AgentSessionEvent.effortChanged)
-    case .modelSet(let model), .turnOpened(let model):
+    case .modelSet(let model):
       return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
+    case .turnOpened(let model, let conversationID):
+      return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
+        + eventIfTheConversationStartedAfresh(under: conversationID)
     case .permissionMode(let mode):
       return change(\.permissionMode, to: mode, event: AgentSessionEvent.permissionModeChanged)
+    case .conversationCompacted:
+      return [.conversationCompacted]
     case .ask, .askWithdrawn, .unsupportedRequest, .sessionState, .messageStepped, .title, .textDelta, .assistant,
       .toolResults, .subagentStarted, .taskEnded, .turnResult, .usageLimits:
       return []
     }
+  }
+
+  // A clear carries on under a new id, and the app that started the session knows the one it began with.
+  private mutating func eventIfTheConversationStartedAfresh(under id: String?) -> [AgentSessionEvent] {
+    guard let id, id != conversationID else { return [] }
+
+    let isTheFirstIDHeard = conversationID == nil
+    conversationID = id
+
+    return isTheFirstIDHeard ? [] : [.conversationStartedAfresh(id: id)]
   }
 
   // A message sent during a turn waits for its own, so only Claude Code knows whose turn is running.

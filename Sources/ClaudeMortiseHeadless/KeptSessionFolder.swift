@@ -18,6 +18,7 @@ nonisolated struct KeptSessionFolder: Equatable, Sendable {
   static let launcherName = "mortise-session"
   static let launchIDVariable = "MORTISE_SESSION_LAUNCH"
   static let secondsBetweenChecksForTheApp = "2"
+  static let checksASessionWithNoAppIsGivenToStart = "30"
   static let statusOfASessionThatLeftNone = EXIT_FAILURE
 
   private static let shellOffsetOfSignals: Int32 = 128
@@ -25,22 +26,28 @@ nonisolated struct KeptSessionFolder: Equatable, Sendable {
 
   // Claude Code reads its inbox open both ways, so it never sees the end of input when the app that wrote to it goes.
   // It writes no state line before its first turn, so a log with none is a session with nothing to do.
+  // It writes nothing while it starts up, so an empty log may be a session about to find a message waiting.
   static let launcher = #"""
     folder=$1
     pause=$2
-    shift 2
+    checks_left_to_start=$3
+    shift 3
 
     launch=$\#(launchIDVariable)
     unset \#(launchIDVariable)
 
     state_line='"subtype":"session_state_changed"'
-    bytes_searched_first=65536
     idle_checks_before_ending=2
+    bytes_searched=0
+    bytes_searched_again=4096
 
     is_the_newest_launch() {
       newest=
       read -r newest 2>/dev/null < "$folder/launch"
       [ "$newest" = "$launch" ]
+    }
+    give_up_the_launch() {
+      is_the_newest_launch && rm -f "$folder/launch"
     }
     app_is_here() {
       app=
@@ -52,12 +59,20 @@ nonisolated struct KeptSessionFolder: Equatable, Sendable {
       read -r current 2>/dev/null < "$folder/pid"
       [ "$current" = "$session" ]
     }
-    find_newest_state() {
-      state=$(tail -c "$bytes_searched_first" "$folder/log" | tail -n +2 | grep "$state_line" | tail -n 1)
-      [ -n "$state" ] || state=$(grep "$state_line" "$folder/log" | tail -n 1)
+    may_still_be_starting() {
+      [ ! -s "$folder/log" ] && [ "$checks_left_to_start" -gt 0 ]
+    }
+    note_newest_state() {
+      size=$(($(wc -c < "$folder/log")))
+      from=$((bytes_searched > bytes_searched_again ? bytes_searched - bytes_searched_again : 0))
+
+      found=$(tail -c "+$((from + 1))" "$folder/log" | grep "$state_line" | tail -n 1)
+      [ -z "$found" ] || state=$found
+
+      bytes_searched=$size
     }
     is_idle() {
-      find_newest_state
+      note_newest_state
       case $state in
         *'"state":"running"'* | *'"state":"requires_action"'*) return 1 ;;
       esac
@@ -68,17 +83,24 @@ nonisolated struct KeptSessionFolder: Equatable, Sendable {
     "$@" <> "$folder/inbox" >> "$folder/log" 2>> "$folder/errors" &
     session=$!
     echo "$session" > "$folder/pid"
-    is_the_newest_launch || kill -TERM "$session"
 
     idle_checks=0
     while kill -0 "$session" 2>/dev/null; do
+      is_the_newest_launch || kill -TERM "$session"
       sleep "$pause"
-      if app_is_here || ! is_idle; then idle_checks=0; else idle_checks=$((idle_checks + 1)); fi
 
-      if [ "$idle_checks" -ge "$idle_checks_before_ending" ]; then
-        is_the_newest_launch && rm -f "$folder/launch"
-        kill -TERM "$session"
+      if app_is_here; then
+        idle_checks=0
+      elif may_still_be_starting; then
+        checks_left_to_start=$((checks_left_to_start - 1))
+        idle_checks=0
+      elif is_idle; then
+        idle_checks=$((idle_checks + 1))
+      else
+        idle_checks=0
       fi
+
+      [ "$idle_checks" -lt "$idle_checks_before_ending" ] || give_up_the_launch
     done
 
     wait "$session"
@@ -102,8 +124,13 @@ nonisolated struct KeptSessionFolder: Equatable, Sendable {
   var unfinishedWriteMark: URL { url.appending(path: "writing") }
   var answeredAsksFile: URL { url.appending(path: "answered") }
 
-  func launcherArguments(pauseBetweenChecks: String = secondsBetweenChecksForTheApp) -> [String] {
-    ["/bin/sh", "-c", Self.launcher, Self.launcherName, url.path(percentEncoded: false), pauseBetweenChecks]
+  func launcherArguments(
+    pauseBetweenChecks: String = secondsBetweenChecksForTheApp,
+    checksGivenToStart: String = checksASessionWithNoAppIsGivenToStart
+  ) -> [String] {
+    let folder = url.path(percentEncoded: false)
+
+    return ["/bin/sh", "-c", Self.launcher, Self.launcherName, folder, pauseBetweenChecks, checksGivenToStart]
   }
 
   // A session told to stop gives up its launch at once, so it is never joined on its way out.

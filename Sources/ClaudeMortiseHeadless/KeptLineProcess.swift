@@ -14,13 +14,14 @@ nonisolated enum KeptLineProcess {
       try folder.emptyForANewSession(startedBy: launchID)
     }
 
-    let (looksAtTheLog, lookAtTheLog) = KeptLogGrowth.looks(at: folder)
-    let launcher = joinsARunningSession ? nil : try startDetached(launch, as: launchID) { lookAtTheLog.yield() }
+    let logGrowth = KeptLogGrowth.looks(at: folder)
+    let launcher =
+      joinsARunningSession ? nil : try startDetached(launch, as: launchID) { logGrowth.askForALook.yield() }
     let log = KeptLog(folder: folder, launcherHasEnded: { launcher.map { !$0.isRunning } ?? false })
-    let inbox = KeptInbox(folder: folder)
+    let inbox = KeptInbox(folder: folder, launchID: launchID)
 
     return LineProcess(
-      output: log.outputs(lookingOn: looksAtTheLog, joinsARunningSession: joinsARunningSession),
+      output: log.outputs(lookingOn: logGrowth.timesToLook, joinsARunningSession: joinsARunningSession),
       write: { inbox.write($0) },
       closeInput: { folder.stopTheSession(startedBy: launchID) },
       terminate: { folder.stopTheSession(startedBy: launchID) },
@@ -52,11 +53,13 @@ nonisolated private final class KeptInbox: @unchecked Sendable {
   private static let secondsBetweenTries = 0.05
 
   private let folder: KeptSessionFolder
+  private let launchID: String
   private let queue = DispatchQueue(label: "mortise.kept-inbox")
   private var descriptor: Int32?
 
-  init(folder: KeptSessionFolder) {
+  init(folder: KeptSessionFolder, launchID: String) {
     self.folder = folder
+    self.launchID = launchID
   }
 
   deinit {
@@ -80,7 +83,7 @@ nonisolated private final class KeptInbox: @unchecked Sendable {
     let path = folder.inbox.path(percentEncoded: false)
     let deadline = Date().addingTimeInterval(Self.secondsToWaitForAReader)
 
-    while Date() < deadline, folder.exitStatusOfTheSession == nil {
+    while Date() < deadline, isStillItsSessionsInbox {
       let descriptor = open(path, O_WRONLY | O_NONBLOCK)
 
       if descriptor >= 0 {
@@ -95,6 +98,11 @@ nonisolated private final class KeptInbox: @unchecked Sendable {
     }
 
     return nil
+  }
+
+  // A later start takes the folder, and its session must not read lines meant for the one before.
+  private var isStillItsSessionsInbox: Bool {
+    folder.exitStatusOfTheSession == nil && folder.newestLaunchID == launchID
   }
 
   // Claude Code ends on a line it cannot read, so a write this app did not finish is marked for the next app to see.
@@ -255,14 +263,16 @@ nonisolated private struct KeptLogReader {
 
 nonisolated private enum KeptLogGrowth {
   // Many signals while one is being served call for one more look, not one each.
-  static func looks(at folder: KeptSessionFolder) -> (AsyncStream<Void>, AsyncStream<Void>.Continuation) {
-    let (looks, look) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    look.yield()
+  static func looks(
+    at folder: KeptSessionFolder
+  ) -> (timesToLook: AsyncStream<Void>, askForALook: AsyncStream<Void>.Continuation) {
+    let (timesToLook, askForALook) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    askForALook.yield()
 
-    let watchers = Watchers(of: folder) { look.yield() }
-    look.onTermination = { _ in watchers.cancel() }
+    let watchers = Watchers(of: folder) { askForALook.yield() }
+    askForALook.onTermination = { _ in watchers.cancel() }
 
-    return (looks, look)
+    return (timesToLook, askForALook)
   }
 
   // Dispatch sources are safe to cancel from any thread, which is all that is done with them here.
