@@ -374,6 +374,9 @@ await session.send(.message("Why does the widget flicker?"))
 - **Start**: `started` carries the account, the models and commands on offer and the permission mode.
 - **Turns**: `statusChanged` says busy, needs input or idle. `toolStarted` and `toolEnded` bracket each tool
   call, and `turnEnded` says completed, stopped or failed.
+- **Messages sent mid-turn** either join the running turn, once a tool finishes, or wait for a turn of their own.
+  `messageTakenUp` carries a message's text at the moment Claude Code takes it up: before `turnEnded` it joined
+  the running turn, after it the message opens the next one.
 - **Images** ride with a message: `.message("What is this?", images: [AgentImage(mediaType: "image/png", data: png)])`.
   Claude Code shrinks an image that is too large for the model.
 - **Taking a message back**: `takeBackMessage` stops the running turn and, when Claude had not replied yet, cuts

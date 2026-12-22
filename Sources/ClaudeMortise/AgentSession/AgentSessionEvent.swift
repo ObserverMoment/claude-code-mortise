@@ -3,6 +3,7 @@ import Foundation
 public nonisolated enum AgentSessionEvent: Equatable, Sendable {
   case started(AgentSessionStart)
   case statusChanged(ClaudeStatus)
+  case messageTakenUp(String)
   case replyText(AgentReplyText)
   case toolStarted(AgentToolCall)
   case toolEnded(callID: String, succeeded: Bool)

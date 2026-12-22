@@ -40,7 +40,7 @@ struct ClaudeWireMessageTests {
     let started = #"{"type":"command_lifecycle","command_uuid":"message-1","state":"started"}"#
     let queued = #"{"type":"command_lifecycle","command_uuid":"message-1","state":"queued"}"#
 
-    #expect(ClaudeWireMessage.parse(line: started) == .messageStepped(messageID: "message-1", .startedItsTurn))
+    #expect(ClaudeWireMessage.parse(line: started) == .messageStepped(messageID: "message-1", .takenUp))
     #expect(ClaudeWireMessage.parse(line: queued) == nil)
     #expect(ClaudeWireMessage.parse(line: #"{"type":"command_lifecycle","state":"started"}"#) == nil)
   }

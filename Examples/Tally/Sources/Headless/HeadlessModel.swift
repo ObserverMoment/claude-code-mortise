@@ -188,7 +188,7 @@ final class HeadlessModel {
     case .turnEnded(let outcome): turnEnded(outcome)
     case .subagentStarted(let subagent): subagentStarted(subagent)
     case .subagentEnded(let id): toolEnded(id, succeeded: true)
-    case .toDoChanged, .conversationCompacted, .conversationStartedAfresh: return
+    case .messageTakenUp, .toDoChanged, .conversationCompacted, .conversationStartedAfresh: return
     case .started, .statusChanged, .modelChanged, .effortChanged, .permissionModeChanged, .renamed, .usageChanged,
       .ended:
       applySessionFact(event)
@@ -205,8 +205,8 @@ final class HeadlessModel {
     case .renamed(let name): sessionName = name
     case .usageChanged(let limit): usageChanged(limit)
     case .ended(let end): sessionEnded(end)
-    case .replyText, .toolStarted, .toolEnded, .toDoChanged, .subagentStarted, .subagentEnded, .permissionRequested,
-      .questionAsked, .planProposed, .requestWithdrawn, .turnEnded, .conversationCompacted,
+    case .messageTakenUp, .replyText, .toolStarted, .toolEnded, .toDoChanged, .subagentStarted, .subagentEnded,
+      .permissionRequested, .questionAsked, .planProposed, .requestWithdrawn, .turnEnded, .conversationCompacted,
       .conversationStartedAfresh:
       return
     }
