@@ -357,6 +357,75 @@ struct KeptLineProcessTests {
     #expect(statusesOfASessionThatWasStopped.map(LineProcessOutput.exited).contains { $0 == ending })
   }
 
+  @Test func aFolderAFinishedSessionLeftStartsTheNextSessionWithNothingOfTheLast() async throws {
+    let folder = Self.newFolder()
+    let firstSession = try Self.startOrJoin(in: folder)
+    var readFromTheFirst = firstSession.output.makeAsyncIterator()
+
+    firstSession.write("one")
+    #expect(await readFromTheFirst.next() == .line("one"))
+    await Self.untilTheBookmarkCovers("one", in: folder)
+    folder.noteAnsweredAsk("ask-1")
+    firstSession.terminate()
+    #expect(await readFromTheFirst.next() == .exited(status: SIGTERM))
+
+    let secondSession = try Self.startOrJoin(in: folder)
+    var readFromTheSecond = secondSession.output.makeAsyncIterator()
+    secondSession.write("two")
+
+    #expect(secondSession.joinedARunningSession == false)
+    #expect(await readFromTheSecond.next() == .line("two"))
+    #expect(folder.answeredAskIDs.isEmpty)
+
+    secondSession.terminate()
+    #expect(await readFromTheSecond.next() == .exited(status: SIGTERM))
+  }
+
+  @Test func aSessionThatEndsByItselfReportsItsOwnStatusAndItsLastLineWithNoEnd() async throws {
+    let folder = Self.newFolder()
+    let process = try Self.startOrJoin(in: folder, session: ["/bin/sh", "-c", "printf last; exit 3"])
+    var outputs = process.output.makeAsyncIterator()
+
+    #expect(await outputs.next() == .line("last"))
+    #expect(await outputs.next() == .exited(status: 3))
+  }
+
+  static func folderHoldingARunningSessionThatWrote(_ log: String) throws -> (KeptSessionFolder, readingEnd: Int32) {
+    let folder = newFolder()
+    try folder.claim(for: ProcessInfo.processInfo.processIdentifier)
+    try folder.emptyForANewSession(startedBy: "a launch")
+    try Data(log.utf8).write(to: folder.log)
+
+    return (folder, open(folder.inbox.path(percentEncoded: false), O_RDONLY | O_NONBLOCK))
+  }
+
+  @Test func anAppThatJoinsReadsAsNewWhatTheSessionWroteWhileNoAppRead() async throws {
+    let (folder, readingAsASessionWould) = try Self.folderHoldingARunningSessionThatWrote("one\ntwo\n")
+    defer { close(readingAsASessionWould) }
+    folder.moveBookmark(to: UInt64("one\n".utf8.count))
+
+    let process = try Self.startOrJoin(in: folder)
+    var outputs = process.output.makeAsyncIterator()
+
+    #expect(process.joinedARunningSession)
+    #expect(await outputs.next() == .lineReadBefore("one"))
+    #expect(await outputs.next() == .caughtUp)
+    #expect(await outputs.next() == .line("two"))
+  }
+
+  @Test func anAppThatJoinsWithNoBookmarkToGoByReadsEveryLineAsNew() async throws {
+    let (folder, readingAsASessionWould) = try Self.folderHoldingARunningSessionThatWrote("one\ntwo\n")
+    defer { close(readingAsASessionWould) }
+    try Data("not a number".utf8).write(to: folder.bookmarkFile)
+
+    let process = try Self.startOrJoin(in: folder)
+    var outputs = process.output.makeAsyncIterator()
+
+    #expect(await outputs.next() == .caughtUp)
+    #expect(await outputs.next() == .line("one"))
+    #expect(await outputs.next() == .line("two"))
+  }
+
   @Test func aSessionToldToStopIsNotOneToJoin() throws {
     let folder = Self.newFolder()
     try folder.claim(for: ProcessInfo.processInfo.processIdentifier)
