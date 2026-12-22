@@ -21,10 +21,14 @@ struct ClaudeWireMessageTests {
     (#"[{"task_id":"m1","task_type":"dream","ambient":true}]"#, false),
     (#"[{"task_id":"m1","task_type":"dream","ambient":true},{"task_id":"b3","task_type":"local_bash"}]"#, true),
   ])
-  func aBackgroundTaskIsWorkUnlessClaudeCodeRunsItForItself(tasks: String, isWorkRunning: Bool) {
+  func aBackgroundTaskIsWorkUnlessClaudeCodeMarksItAsAmbient(tasks: String, isWorkRunning: Bool) {
     let change = #"{"type":"system","subtype":"background_tasks_changed","tasks":\#(tasks)}"#
 
     #expect(ClaudeWireMessage.parse(line: change) == .backgroundTasksChanged(isWorkRunning: isWorkRunning))
+  }
+
+  @Test func aChangeOfBackgroundTasksWithNoListOfThemSaysNothing() {
+    #expect(ClaudeWireMessage.parse(line: #"{"type":"system","subtype":"background_tasks_changed"}"#) == nil)
   }
 
   @Test func aTurnsOpeningLineNamesItsModelAndItsConversation() {

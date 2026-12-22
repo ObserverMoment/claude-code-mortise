@@ -151,7 +151,7 @@ nonisolated extension ClaudeWireMessage {
     return .subagentStarted(AgentSubagent(id: id, type: json["subagent_type"]?.string))
   }
 
-  // Claude Code marks the tasks it runs for itself as ambient and asks that they never show as activity.
+  // Claude Code marks a task as ambient when it is no activity, such as its own housekeeping, and asks not to show it.
   private static func backgroundTasksChanged(in json: WireJSON) -> ClaudeWireMessage? {
     json["tasks"]?.array.map { tasks in
       .backgroundTasksChanged(isWorkRunning: tasks.contains { $0["ambient"]?.bool != true })
