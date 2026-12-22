@@ -398,7 +398,9 @@ await session.send(.message("Why does the widget flicker?"))
 - **Text** arrives as `replyText` with the text so far. The same id repeats until `isComplete`.
 - **Settings** change mid-session with `setModel`, `setEffort`, `setPermissionMode` and `rename`, and each comes
   back as an event. None is saved as the account's default. `modelChanged` carries the full model id, which is
-  an `AgentModelChoice`'s `resolvedID`; its `id` is the short name `setModel` takes.
+  an `AgentModelChoice`'s `resolvedID`; its `id` is the short name `setModel` takes. Every `setPermissionMode`
+  is answered: `permissionModeChanged` when Claude Code takes the mode, also when the session was in it already,
+  and `permissionModeRefused` with the mode asked for when it does not.
 - **Usage**: send `readUsage` and each plan window that has a figure comes back as `usageChanged`, with
   `percentUsed` from 0 to 100. The session also reports `usageChanged` by itself, with the window and reset
   time but no figure, so keep the last figure shown. Not every plan has a 5-hour window.

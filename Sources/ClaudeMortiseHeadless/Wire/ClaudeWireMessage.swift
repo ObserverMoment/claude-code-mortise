@@ -68,6 +68,8 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   case unsupportedRequest(requestID: String)
   case sessionState(String)
   case permissionMode(String)
+  case permissionModeSet(String, requestID: String)
+  case requestRefused(requestID: String)
   case title(String)
   case turnOpened(model: String, conversationID: String?)
   case conversationCompacted
@@ -88,7 +90,7 @@ nonisolated extension ClaudeWireMessage {
     guard let json = WireJSON.parse(line: line), let type = json["type"]?.string else { return nil }
 
     switch type {
-    case "control_response": return json["response"]?["response"].flatMap(controlReply)
+    case "control_response": return controlResponse(in: json)
     case "control_request": return ask(in: json)
     case "control_cancel_request": return json["request_id"]?.string.map(ClaudeWireMessage.askWithdrawn)
     case "system": return systemMessage(in: json)
@@ -231,7 +233,18 @@ nonisolated extension ClaudeWireMessage {
     return errors.isEmpty ? result["subtype"]?.string : errors.joined(separator: "\n")
   }
 
-  private static func controlReply(_ reply: WireJSON) -> ClaudeWireMessage? {
+  private static func controlResponse(in json: WireJSON) -> ClaudeWireMessage? {
+    guard let response = json["response"] else { return nil }
+
+    let requestID = response["request_id"]?.string
+    if response["subtype"]?.string == "error" {
+      return requestID.map(ClaudeWireMessage.requestRefused)
+    }
+
+    return response["response"].flatMap { controlReply($0, to: requestID) }
+  }
+
+  private static func controlReply(_ reply: WireJSON, to requestID: String?) -> ClaudeWireMessage? {
     if reply["commands"] != nil {
       return .sessionStarted(sessionStart(in: reply))
     }
@@ -242,6 +255,10 @@ nonisolated extension ClaudeWireMessage {
 
     if let applied = reply["applied"] {
       return .settingsApplied(model: applied["model"]?.string, effort: applied["effort"]?.string)
+    }
+
+    if let mode = reply["mode"]?.string, let requestID {
+      return .permissionModeSet(mode, requestID: requestID)
     }
 
     return reply["model"]?.string.map(ClaudeWireMessage.modelSet)
