@@ -60,11 +60,12 @@ struct KeptLineProcessTests {
   static func sizesOfReadsMadeWhenToldOfInput(in inbox: URL) -> AsyncStream<Int> {
     AsyncStream { continuation in
       let descriptor = open(inbox.path(percentEncoded: false), O_RDONLY | O_NONBLOCK)
-      nonisolated(unsafe) let source = DispatchSource.makeReadSource(fileDescriptor: descriptor)
+      let source = DispatchSource.makeReadSource(fileDescriptor: descriptor)
 
       source.setEventHandler {
-        var bytes = [UInt8](repeating: 0, count: 65_536)
-        let count = read(descriptor, &bytes, bytes.count)
+        let bytesReadAtOnce = 65_536
+        var bytes = [UInt8](repeating: 0, count: bytesReadAtOnce)
+        let count = read(descriptor, &bytes, bytesReadAtOnce)
         if count > 0 { continuation.yield(count) }
       }
       source.setCancelHandler { close(descriptor) }
@@ -126,12 +127,16 @@ struct KeptLineProcessTests {
     let process = try Self.startOrJoin(in: folder)
     var outputs = process.output.makeAsyncIterator()
 
+    let lineLongerThanTheInboxHolds = (0..<40_000).map(String.init).joined(separator: " ")
+    let anotherLongLine = String(lineLongerThanTheInboxHolds.reversed())
     process.write("one")
-    process.write(String(repeating: "a", count: 200_000))
+    process.write(lineLongerThanTheInboxHolds)
+    process.write(anotherLongLine)
 
     #expect(process.joinedARunningSession == false)
     #expect(await outputs.next() == .line("one"))
-    #expect(await outputs.next() == .line(String(repeating: "a", count: 200_000)))
+    #expect(await outputs.next() == .line(lineLongerThanTheInboxHolds))
+    #expect(await outputs.next() == .line(anotherLongLine))
     #expect(folder.holdsARunningSession)
 
     process.terminate()
@@ -140,7 +145,7 @@ struct KeptLineProcessTests {
     #expect(folder.holdsARunningSession == false)
   }
 
-  @Test func aLineLongerThanTheInboxHoldsReachesASessionThatWaitsToBeToldOfInput() async throws {
+  @Test func linesLongerThanTheInboxHoldsReachASessionThatWaitsToBeToldOfInput() async throws {
     let folder = Self.newFolder()
     let process = try Self.startOrJoin(in: folder, session: Self.sessionThatLeavesItsInboxUnread)
     defer { process.terminate() }
@@ -150,13 +155,15 @@ struct KeptLineProcessTests {
     #expect(await sizesOfReads.next() == "one\n".utf8.count)
 
     let longLine = String(repeating: "a", count: 200_000)
+    let bytesWithItsEnd = longLine.utf8.count + 1
+    process.write(longLine)
     process.write(longLine)
 
     var bytesRead = 0
-    while bytesRead < longLine.utf8.count + 1, let size = await sizesOfReads.next() {
+    while bytesRead < 2 * bytesWithItsEnd, let size = await sizesOfReads.next() {
       bytesRead += size
     }
-    #expect(bytesRead == longLine.utf8.count + 1)
+    #expect(bytesRead == 2 * bytesWithItsEnd)
   }
 
   @Test func anAppThatJoinsIsToldWhichLinesWereReadBefore() async throws {
@@ -255,12 +262,12 @@ struct KeptLineProcessTests {
 
   @Test func aWriteLeftUnfinishedMakesTheNextAppStartTheSessionAfresh() async throws {
     let folder = Self.newFolder()
-    let firstApp = try Self.startOrJoin(in: folder)
-    var readByTheFirstApp = firstApp.output.makeAsyncIterator()
+    let firstApp = try Self.startOrJoin(in: folder, session: Self.sessionThatLeavesItsInboxUnread)
 
-    firstApp.write("one")
-    #expect(await readByTheFirstApp.next() == .line("one"))
-    try Data().write(to: folder.unfinishedWriteMark)
+    firstApp.write(String(repeating: "a", count: 200_000))
+    while !folder.mayHoldHalfALine {
+      await Task.yield()
+    }
 
     let secondApp = try Self.startOrJoin(in: folder)
     var readByTheSecondApp = secondApp.output.makeAsyncIterator()

@@ -52,8 +52,7 @@ nonisolated private final class KeptInbox: @unchecked Sendable {
   private static let secondsToWaitForAReader = 30.0
   private static let secondsBetweenTries = 0.05
 
-  // macOS wakes a session waiting for input only once a write returns, and one larger than the 8 KB a pipe holds
-  // returns only once the session has read some of it.
+  // macOS wakes a waiting session only once a write returns, so one larger than the pipe's 8 KB would never return.
   private static let bytesWrittenAtOnce = 4_096
 
   private let folder: KeptSessionFolder
