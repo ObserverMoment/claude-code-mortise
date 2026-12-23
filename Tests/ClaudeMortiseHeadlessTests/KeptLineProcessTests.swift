@@ -25,6 +25,7 @@ struct KeptLineProcessTests {
   }
 
   static let sessionThatEchoesItsInbox = ["cat"]
+  static let sessionThatLeavesItsInboxUnread = ["sleep", "60"]
   static let sessionThatTakesSeveralChecksToStart = ["/bin/sh", "-c", "sleep 0.6; exec cat"]
 
   static func sessionThatNotesItsStart(in notes: URL) -> [String] {
@@ -53,6 +54,24 @@ struct KeptLineProcessTests {
         keptIn: folder
       )
     )
+  }
+
+  // `cat` waits inside its read, where macOS wakes it for each part of a write. Claude Code waits to be told of input.
+  static func sizesOfReadsMadeWhenToldOfInput(in inbox: URL) -> AsyncStream<Int> {
+    AsyncStream { continuation in
+      let descriptor = open(inbox.path(percentEncoded: false), O_RDONLY | O_NONBLOCK)
+      nonisolated(unsafe) let source = DispatchSource.makeReadSource(fileDescriptor: descriptor)
+
+      source.setEventHandler {
+        var bytes = [UInt8](repeating: 0, count: 65_536)
+        let count = read(descriptor, &bytes, bytes.count)
+        if count > 0 { continuation.yield(count) }
+      }
+      source.setCancelHandler { close(descriptor) }
+      continuation.onTermination = { _ in source.cancel() }
+
+      source.resume()
+    }
   }
 
   static func exchange(
@@ -119,6 +138,25 @@ struct KeptLineProcessTests {
 
     #expect(await outputs.next() == .exited(status: SIGTERM))
     #expect(folder.holdsARunningSession == false)
+  }
+
+  @Test func aLineLongerThanTheInboxHoldsReachesASessionThatWaitsToBeToldOfInput() async throws {
+    let folder = Self.newFolder()
+    let process = try Self.startOrJoin(in: folder, session: Self.sessionThatLeavesItsInboxUnread)
+    defer { process.terminate() }
+    var sizesOfReads = Self.sizesOfReadsMadeWhenToldOfInput(in: folder.inbox).makeAsyncIterator()
+
+    process.write("one")
+    #expect(await sizesOfReads.next() == "one\n".utf8.count)
+
+    let longLine = String(repeating: "a", count: 200_000)
+    process.write(longLine)
+
+    var bytesRead = 0
+    while bytesRead < longLine.utf8.count + 1, let size = await sizesOfReads.next() {
+      bytesRead += size
+    }
+    #expect(bytesRead == longLine.utf8.count + 1)
   }
 
   @Test func anAppThatJoinsIsToldWhichLinesWereReadBefore() async throws {
