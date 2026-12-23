@@ -367,7 +367,7 @@ nonisolated extension HeadlessTranslator {
         events.append(.replyText(AgentReplyText(id: takeReplyID(finishing: assistant), text: text, isComplete: true)))
       case .toolUse(let id, let name, _) where AgentPresenceOSC.unannouncedTools.contains(name):
         unannouncedCallIDs.insert(id)
-      case .toolUse(let id, let name, let input) where name == replyTool?.name && assistant.subagentID == nil:
+      case .toolUse(let id, let name, let input) where isReplyTool(name, calledBy: assistant):
         unannouncedCallIDs.insert(id)
         events += replyEvents(callID: id, input: input)
       case .toolUse(let id, let name, let input):
@@ -383,8 +383,15 @@ nonisolated extension HeadlessTranslator {
     return events
   }
 
+  private func isReplyTool(_ name: String, calledBy assistant: ClaudeWireMessage.Assistant) -> Bool {
+    let isMainAgent = assistant.subagentID == nil
+
+    return isMainAgent && name == replyTool?.name
+  }
+
   private func replyEvents(callID: String, input: WireJSON) -> [AgentSessionEvent] {
-    guard let replyTool, let text = input[replyTool.textField]?.string else { return [] }
+    guard let replyTool, let text = input[replyTool.textArgument]?.string, !text.allSatisfy(\.isWhitespace)
+    else { return [] }
 
     return [.replyText(AgentReplyText(id: callID, text: text, isComplete: true))]
   }

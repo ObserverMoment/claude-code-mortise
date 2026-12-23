@@ -339,7 +339,7 @@ struct HeadlessTranslatorTests {
     )
   }
 
-  static let replyTool = AgentReplyTool(name: "mcp__chat__reply", textField: "message")
+  static let replyTool = AgentReplyTool(name: "mcp__chat__reply", textArgument: "message")
 
   @Test func aCallOfTheAppsReplyToolIsAWholeReplyAndNotAToolCall() {
     var translator = HeadlessTranslator(replyTool: Self.replyTool)
@@ -351,10 +351,11 @@ struct HeadlessTranslatorTests {
     #expect(translator.events(for: shown).isEmpty)
   }
 
-  @Test func aCallOfTheReplyToolWithNoTextRepliesNothing() {
+  @Test(arguments: [["text": "Hi"], ["message": " \n"]] as [WireJSON])
+  func aCallOfTheReplyToolWithNoWordsRepliesNothing(input: WireJSON) {
     var translator = HeadlessTranslator(replyTool: Self.replyTool)
 
-    #expect(translator.events(for: Self.call("toolu_1", "mcp__chat__reply", input: ["text": "Hi"])).isEmpty)
+    #expect(translator.events(for: Self.call("toolu_1", "mcp__chat__reply", input: input)).isEmpty)
   }
 
   @Test func aSubAgentsCallOfTheReplyToolIsOneOfItsToolCalls() {

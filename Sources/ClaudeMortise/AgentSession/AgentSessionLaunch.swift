@@ -50,10 +50,10 @@ public nonisolated struct AgentSessionLaunch: Equatable, Sendable {
 
 public nonisolated struct AgentReplyTool: Equatable, Sendable {
   public var name: String
-  public var textField: String
+  public var textArgument: String
 
-  public init(name: String, textField: String) {
+  public init(name: String, textArgument: String) {
     self.name = name
-    self.textField = textField
+    self.textArgument = textArgument
   }
 }

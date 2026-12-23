@@ -16,7 +16,7 @@ struct HeadlessSessionTests {
 
   static let launch = AgentSessionLaunch(
     workingDirectory: URL(filePath: "/tmp/project"), model: "claude-haiku-5-5",
-    replyTool: AgentReplyTool(name: "mcp__chat__reply", textField: "message")
+    replyTool: AgentReplyTool(name: "mcp__chat__reply", textArgument: "message")
   )
   static let messageID = "11111111-1111-4111-8111-111111111111"
   static let messageTakenUp =
