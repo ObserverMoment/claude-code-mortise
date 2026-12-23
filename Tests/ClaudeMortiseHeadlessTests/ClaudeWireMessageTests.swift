@@ -55,9 +55,11 @@ struct ClaudeWireMessageTests {
   @Test func aMessagesStepsNameTheMessageAndOnlyKnownStepsAreRead() {
     let started = #"{"type":"command_lifecycle","command_uuid":"message-1","state":"started"}"#
     let queued = #"{"type":"command_lifecycle","command_uuid":"message-1","state":"queued"}"#
+    let unknown = #"{"type":"command_lifecycle","command_uuid":"message-1","state":"paused"}"#
 
     #expect(ClaudeWireMessage.parse(line: started) == .messageStepped(messageID: "message-1", .takenUp))
-    #expect(ClaudeWireMessage.parse(line: queued) == nil)
+    #expect(ClaudeWireMessage.parse(line: queued) == .messageStepped(messageID: "message-1", .received))
+    #expect(ClaudeWireMessage.parse(line: unknown) == nil)
     #expect(ClaudeWireMessage.parse(line: #"{"type":"command_lifecycle","state":"started"}"#) == nil)
   }
 

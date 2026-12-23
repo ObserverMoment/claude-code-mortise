@@ -49,6 +49,7 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   }
 
   enum MessageStep: String, Equatable, Sendable {
+    case received = "queued"
     case takenUp = "started"
     case completed
     case cancelled

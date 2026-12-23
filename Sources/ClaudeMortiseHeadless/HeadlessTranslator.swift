@@ -308,15 +308,17 @@ nonisolated extension HeadlessTranslator {
 
   // A message sent during a turn joins that turn or waits for its own, and only Claude Code knows which.
   private mutating func follow(_ step: ClaudeWireMessage.MessageStep, of messageID: String) -> [AgentSessionEvent] {
-    let text = textsOfMessagesNotTakenUpByID.removeValue(forKey: messageID)
-
     switch step {
+    case .received:
+      return textsOfMessagesNotTakenUpByID[messageID].map { [.messageReceived($0)] } ?? []
     case .takenUp:
+      let text = textsOfMessagesNotTakenUpByID.removeValue(forKey: messageID)
       let opensTurn = !isTurnOpen
       isTurnOpen = true
       idOfMessageRunningItsTurn = opensTurn ? messageID : nil
       return text.map { [.messageTakenUp($0, opensTurn: opensTurn)] } ?? []
     case .completed, .cancelled:
+      textsOfMessagesNotTakenUpByID[messageID] = nil
       if idOfMessageRunningItsTurn == messageID { idOfMessageRunningItsTurn = nil }
       return []
     }
