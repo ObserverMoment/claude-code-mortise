@@ -19,6 +19,7 @@ nonisolated struct HeadlessTranslator: Sendable {
     }
   }
 
+  private let replyTool: AgentReplyTool?
   private let makeMessageID: @Sendable () -> String
   private var sentControlRequestCount = 0
   private var idOfMessageRunningItsTurn: String?
@@ -44,7 +45,11 @@ nonisolated struct HeadlessTranslator: Sendable {
 
   static let newMessageID: @Sendable () -> String = { UUID().uuidString.lowercased() }
 
-  init(makeMessageID: @escaping @Sendable () -> String = newMessageID) {
+  init(
+    replyTool: AgentReplyTool? = nil,
+    makeMessageID: @escaping @Sendable () -> String = newMessageID
+  ) {
+    self.replyTool = replyTool
     self.makeMessageID = makeMessageID
   }
 }
@@ -362,6 +367,9 @@ nonisolated extension HeadlessTranslator {
         events.append(.replyText(AgentReplyText(id: takeReplyID(finishing: assistant), text: text, isComplete: true)))
       case .toolUse(let id, let name, _) where AgentPresenceOSC.unannouncedTools.contains(name):
         unannouncedCallIDs.insert(id)
+      case .toolUse(let id, let name, let input) where name == replyTool?.name && assistant.subagentID == nil:
+        unannouncedCallIDs.insert(id)
+        events += replyEvents(callID: id, input: input)
       case .toolUse(let id, let name, let input):
         toDoReportSourcesByCallID[id] = ToDoReportSource(toolName: name, input: input)
         events.append(
@@ -373,6 +381,12 @@ nonisolated extension HeadlessTranslator {
     }
 
     return events
+  }
+
+  private func replyEvents(callID: String, input: WireJSON) -> [AgentSessionEvent] {
+    guard let replyTool, let text = input[replyTool.textField]?.string else { return [] }
+
+    return [.replyText(AgentReplyText(id: callID, text: text, isComplete: true))]
   }
 
   private mutating func toolEndEvents(_ result: ClaudeWireMessage.ToolResult) -> [AgentSessionEvent] {

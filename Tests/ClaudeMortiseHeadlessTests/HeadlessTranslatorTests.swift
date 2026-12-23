@@ -339,6 +339,48 @@ struct HeadlessTranslatorTests {
     )
   }
 
+  static let replyTool = AgentReplyTool(name: "mcp__chat__reply", textField: "message")
+
+  @Test func aCallOfTheAppsReplyToolIsAWholeReplyAndNotAToolCall() {
+    var translator = HeadlessTranslator(replyTool: Self.replyTool)
+    let shown = ClaudeWireMessage.toolResults([ClaudeWireMessage.ToolResult(callID: "toolu_1", isError: false)])
+
+    let events = translator.events(for: Self.call("toolu_1", "mcp__chat__reply", input: ["message": "In `docs/`."]))
+
+    #expect(events == [.replyText(AgentReplyText(id: "toolu_1", text: "In `docs/`.", isComplete: true))])
+    #expect(translator.events(for: shown).isEmpty)
+  }
+
+  @Test func aCallOfTheReplyToolWithNoTextRepliesNothing() {
+    var translator = HeadlessTranslator(replyTool: Self.replyTool)
+
+    #expect(translator.events(for: Self.call("toolu_1", "mcp__chat__reply", input: ["text": "Hi"])).isEmpty)
+  }
+
+  @Test func aSubAgentsCallOfTheReplyToolIsOneOfItsToolCalls() {
+    var translator = HeadlessTranslator(replyTool: Self.replyTool)
+    let call = ClaudeWireMessage.Assistant(
+      messageID: "msg_1", blocks: [.toolUse(id: "toolu_1", name: "mcp__chat__reply", input: ["message": "Hi"])],
+      subagentID: "agent-7", isAPIError: false
+    )
+
+    #expect(
+      translator.events(for: .assistant(call)) == [
+        .toolStarted(AgentToolCall(id: "toolu_1", name: "mcp__chat__reply", subagentID: "agent-7"))
+      ]
+    )
+  }
+
+  @Test func withNoReplyToolNamedEveryOutsideToolIsAToolCall() {
+    var translator = HeadlessTranslator()
+
+    #expect(
+      translator.events(for: Self.call("toolu_1", "mcp__chat__reply", input: ["message": "Hi"])) == [
+        .toolStarted(AgentToolCall(id: "toolu_1", name: "mcp__chat__reply"))
+      ]
+    )
+  }
+
   @Test func anAnswerToAWithdrawnOrUnknownAskSendsNothing() {
     var translator = HeadlessTranslator()
     _ = translator.events(for: Self.permissionAsk)

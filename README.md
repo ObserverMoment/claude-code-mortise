@@ -399,6 +399,12 @@ await session.send(.message("Why does the widget flicker?"))
   every rule that `allowAlways` would save. `deny`, `declined` and `rejected` stop the turn; `revise(note:)`
   lets Claude carry on with the note.
 - **Text** arrives as `replyText` with the text so far. The same id repeats until `isComplete`.
+- **Replies during a turn**: more than a sentence or two that Claude writes before a tool call never arrives.
+  Its API sends only [a summary](https://platform.claude.com/docs/en/build-with-claude/thinking/progress-updates),
+  as thinking. To get the exact words, serve a tool that takes them, over MCP (Model Context Protocol), and name
+  it in the launch: `replyTool: AgentReplyTool(name: "mcp__chat__reply", textField: "message")`.
+  The main agent's calls of it then arrive as a complete `replyText`, not as tool calls. The app adds the server
+  with `--mcp-config` and allows the tool with `--allowedTools`, both through `extraArguments`.
 - **Settings** change mid-session with `setModel`, `setEffort`, `setPermissionMode` and `rename`, and each comes
   back as an event. None is saved as the account's default. `modelChanged` carries the full model id, which is
   an `AgentModelChoice`'s `resolvedID`; its `id` is the short name `setModel` takes. Every `setPermissionMode`

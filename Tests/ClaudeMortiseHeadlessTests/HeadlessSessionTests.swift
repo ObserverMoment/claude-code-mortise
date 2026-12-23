@@ -14,12 +14,19 @@ struct HeadlessSessionTests {
     var notedAsAnswered: AsyncStream<String>
   }
 
-  static let launch = AgentSessionLaunch(workingDirectory: URL(filePath: "/tmp/project"), model: "claude-haiku-5-5")
+  static let launch = AgentSessionLaunch(
+    workingDirectory: URL(filePath: "/tmp/project"), model: "claude-haiku-5-5",
+    replyTool: AgentReplyTool(name: "mcp__chat__reply", textField: "message")
+  )
   static let messageID = "11111111-1111-4111-8111-111111111111"
   static let messageTakenUp =
     #"{"type":"command_lifecycle","command_uuid":"11111111-1111-4111-8111-111111111111","state":"started"}"#
   static let running = #"{"type":"system","subtype":"session_state_changed","state":"running"}"#
   static let completedTurn = #"{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed"}"#
+
+  static let callOfTheReplyTool =
+    #"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_1","#
+    + #""name":"mcp__chat__reply","input":{"message":"Here they are."}}]}}"#
 
   static let clear = #"{"type":"conversation_reset","trigger":"clear"}"#
 
@@ -90,6 +97,17 @@ struct HeadlessSessionTests {
 
     #expect(await written.next() == ClaudeWireLine.userMessage("Hello", images: [], id: Self.messageID))
     #expect(await events.next() == .turnEnded(.completed))
+  }
+
+  @Test func aCallOfTheReplyToolTheLaunchNamesIsAReply() async {
+    let harness = Self.harness()
+    var events = harness.session.events.makeAsyncIterator()
+
+    harness.claudeSays.yield(.line(Self.callOfTheReplyTool))
+
+    #expect(
+      await events.next() == .replyText(AgentReplyText(id: "toolu_1", text: "Here they are.", isComplete: true))
+    )
   }
 
   @Test func aTakenBackMessageIsCutOnceItsStoppedTurnHasEnded() async {
