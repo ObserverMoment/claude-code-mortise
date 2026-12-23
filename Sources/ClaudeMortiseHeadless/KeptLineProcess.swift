@@ -52,6 +52,9 @@ nonisolated private final class KeptInbox: @unchecked Sendable {
   private static let secondsToWaitForAReader = 30.0
   private static let secondsBetweenTries = 0.05
 
+  // macOS wakes a waiting session only once a write returns, so one larger than the pipe's 8 KB would never return.
+  private static let bytesWrittenAtOnce = 4_096
+
   private let folder: KeptSessionFolder
   private let launchID: String
   private let queue = DispatchQueue(label: "mortise.kept-inbox")
@@ -113,7 +116,8 @@ nonisolated private final class KeptInbox: @unchecked Sendable {
       var written = 0
 
       while written < buffer.count {
-        let count = Foundation.write(descriptor, buffer.baseAddress! + written, buffer.count - written)
+        let bytesToWrite = min(Self.bytesWrittenAtOnce, buffer.count - written)
+        let count = Foundation.write(descriptor, buffer.baseAddress! + written, bytesToWrite)
         if count < 0, errno == EINTR { continue }
         guard count > 0 else { return false }
 
