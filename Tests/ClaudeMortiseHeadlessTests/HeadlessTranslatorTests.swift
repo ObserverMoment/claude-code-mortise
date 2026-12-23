@@ -345,17 +345,19 @@ struct HeadlessTranslatorTests {
     var translator = HeadlessTranslator(replyTool: Self.replyTool)
     let shown = ClaudeWireMessage.toolResults([ClaudeWireMessage.ToolResult(callID: "toolu_1", isError: false)])
 
-    let events = translator.events(for: Self.call("toolu_1", "mcp__chat__reply", input: ["message": "In `docs/`."]))
+    let events = translator.events(for: Self.call("toolu_1", "mcp__chat__reply", input: ["message": "In `docs/`.\n"]))
 
-    #expect(events == [.replyText(AgentReplyText(id: "toolu_1", text: "In `docs/`.", isComplete: true))])
+    #expect(events == [.replyText(AgentReplyText(id: "toolu_1", text: "In `docs/`.\n", isComplete: true))])
     #expect(translator.events(for: shown).isEmpty)
   }
 
-  @Test(arguments: [["text": "Hi"], ["message": " \n"]] as [WireJSON])
+  @Test(arguments: [["text": "Hi"], ["message": " \n"], ["message": .integer(7)]] as [WireJSON])
   func aCallOfTheReplyToolWithNoWordsRepliesNothing(input: WireJSON) {
     var translator = HeadlessTranslator(replyTool: Self.replyTool)
+    let refused = ClaudeWireMessage.toolResults([ClaudeWireMessage.ToolResult(callID: "toolu_1", isError: true)])
 
     #expect(translator.events(for: Self.call("toolu_1", "mcp__chat__reply", input: input)).isEmpty)
+    #expect(translator.events(for: refused).isEmpty)
   }
 
   @Test func aSubAgentsCallOfTheReplyToolIsOneOfItsToolCalls() {
