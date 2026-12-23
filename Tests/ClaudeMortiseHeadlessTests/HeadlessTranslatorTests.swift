@@ -492,9 +492,21 @@ struct HeadlessTranslatorTests {
     #expect(translator.events(for: .messageStepped(messageID: "dropped", .cancelled)).isEmpty)
   }
 
+  @Test func aMessageIsReportedReceivedBeforeItIsTakenUp() {
+    var translator = HeadlessTranslator(makeMessageID: MessageIDs(["message"]).next)
+    _ = translator.lines(for: .message("Fix the tests"))
+
+    let received = translator.events(for: .messageStepped(messageID: "message", .received))
+    let takenUp = translator.events(for: .messageStepped(messageID: "message", .takenUp))
+
+    #expect(received == [.messageReceived("Fix the tests")])
+    #expect(takenUp == [.messageTakenUp("Fix the tests", opensTurn: true)])
+  }
+
   @Test func aMessageThisAppDidNotSendIsNotReported() {
     var translator = HeadlessTranslator()
 
+    #expect(translator.events(for: .messageStepped(messageID: "sent-by-another-app", .received)).isEmpty)
     #expect(translator.events(for: .messageStepped(messageID: "sent-by-another-app", .takenUp)).isEmpty)
   }
 

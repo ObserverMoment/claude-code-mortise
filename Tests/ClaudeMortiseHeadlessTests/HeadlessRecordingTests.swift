@@ -469,9 +469,11 @@ struct HeadlessRecordingTests {
     )
 
     #expect(
-      events.filter { $0.isMessageTakenUp || $0.isToolEvent || $0.isTurnEnd } == [
+      events.filter { $0.isMessageStep || $0.isToolEvent || $0.isTurnEnd } == [
+        .messageReceived("SCENARIO:bashslow go"),
         .messageTakenUp("SCENARIO:bashslow go", opensTurn: true),
         .toolStarted(AgentToolCall(id: "toolu_fixture_01", name: "Bash", detail: "sleep 4; touch made.txt")),
+        .messageReceived("SCENARIO:text sent in the middle"),
         .toolEnded(callID: "toolu_fixture_01", succeeded: true),
         .messageTakenUp("SCENARIO:text sent in the middle", opensTurn: false),
         .turnEnded(.completed),
@@ -520,6 +522,10 @@ extension AgentSessionEvent {
 
   var isMessageTakenUp: Bool {
     if case .messageTakenUp = self { true } else { false }
+  }
+
+  var isMessageStep: Bool {
+    if case .messageReceived = self { true } else { isMessageTakenUp }
   }
 
   var isTurnEnd: Bool {

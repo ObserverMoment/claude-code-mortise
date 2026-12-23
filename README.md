@@ -374,6 +374,9 @@ await session.send(.message("Why does the widget flicker?"))
 - **Start**: `started` carries the account, the models and commands on offer and the permission mode.
 - **Turns**: `statusChanged` says busy, needs input or idle. `toolStarted` and `toolEnded` bracket each tool
   call, and `turnEnded` says completed, stopped or failed.
+- **Delivery**: `messageReceived` carries each message's text as soon as Claude Code has read it, even during a
+  turn. That takes well under a second, except while a session starts: Claude Code reads nothing until its start
+  hooks have finished. A message that gets no `messageReceived` long after that has not reached the session.
 - **Messages sent mid-turn** either join the running turn, once a tool finishes, or wait for a turn of their own.
   `messageTakenUp` carries each message's text when Claude Code takes it up, and `opensTurn` says which it was.
 - **Images** ride with a message: `.message("What is this?", images: [AgentImage(mediaType: "image/png", data: png)])`.
