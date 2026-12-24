@@ -32,8 +32,9 @@ public nonisolated enum AgentPermissionAnswer: Equatable, Sendable {
 }
 
 public nonisolated enum AgentQuestionAnswer: Equatable, Sendable {
-  case answered(optionLabelsByQuestion: [String: [String]])
+  case answered(optionLabelsByQuestion: [String: [String]], note: String? = nil)
   case declined
+  case refused(reason: String)
 }
 
 public nonisolated enum AgentPlanAnswer: Equatable, Sendable {

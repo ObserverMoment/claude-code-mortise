@@ -62,7 +62,7 @@ nonisolated extension WireJSON {
     return members
   }
 
-  func adding(_ value: WireJSON, forKey key: String) -> WireJSON {
+  func setting(_ value: WireJSON?, forKey key: String) -> WireJSON {
     var members = self.members ?? [:]
     members[key] = value
 

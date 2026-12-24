@@ -162,12 +162,23 @@ struct HeadlessRecordingTests {
       [.message("SCENARIO:question go")], answering: Answer.question(.answered(optionLabelsByQuestion: picks))
     )
 
+    let inputJSON =
+      #"{"questions":["#
+      + #"{"header":"Fruit","multiSelect":false,"options":["#
+      + #"{"description":"Red","label":"Apple"},{"description":"Small","label":"Cherry"}],"#
+      + #""question":"Which fruit?"},"#
+      + #"{"header":"Sizes","multiSelect":true,"options":["#
+      + #"{"description":"S","label":"Small"},{"description":"L","label":"Large"}],"#
+      + #""question":"Which sizes?"}]}"#
+
     #expect(
       events.afterStartUp.withoutTextStillStreaming == [
         .statusChanged(.busy),
         .statusChanged(.needsInput),
         .questionAsked(
-          AgentQuestionRequest(id: "1fabe3f7-c380-4c7b-949c-ec38e0631fd2", questions: Self.questions)
+          AgentQuestionRequest(
+            id: "1fabe3f7-c380-4c7b-949c-ec38e0631fd2", questions: Self.questions, inputJSON: inputJSON
+          )
         ),
         .statusChanged(.busy),
         .replyText(AgentReplyText(id: "msg_fixture_12/0", text: "All done. ", isComplete: true)),

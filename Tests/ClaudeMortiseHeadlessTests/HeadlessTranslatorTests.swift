@@ -384,6 +384,133 @@ struct HeadlessTranslatorTests {
     )
   }
 
+  @Test func onlyACallOfAToolTheAppNamedCarriesItsInput() {
+    var translator = HeadlessTranslator(toolsReportedWithTheirInput: ["mcp__chat__close"])
+    let input: WireJSON = ["answers": ["Which fruit?": "Apple"]]
+
+    let named = translator.events(for: Self.call("toolu_1", "mcp__chat__close", input: input))
+    let other = translator.events(for: Self.call("toolu_2", "mcp__other__close", input: input))
+
+    #expect(
+      named == [
+        .toolStarted(
+          AgentToolCall(
+            id: "toolu_1", name: "mcp__chat__close", inputJSON: #"{"answers":{"Which fruit?":"Apple"}}"#
+          )
+        )
+      ]
+    )
+    #expect(other == [.toolStarted(AgentToolCall(id: "toolu_2", name: "mcp__other__close"))])
+  }
+
+  static let questionToolName = "mcp__chat__ask"
+  static let questionInput: WireJSON = [
+    "questions": [
+      [
+        "header": "Fruit", "question": "Which fruit?", "files": [["path": "fruit.png"]], "multiSelect": false,
+        "options": [["label": "Apple", "description": "Red", "file": ["path": "apple.png"]]],
+      ]
+    ]
+  ]
+  static let questionAsk = ClaudeWireMessage.ask(
+    ClaudeWireMessage.Ask(
+      requestID: "ask-1", toolName: questionToolName, toolCallID: "toolu_1", input: questionInput, suggestions: []
+    )
+  )
+
+  @Test func aCallOfTheAppsQuestionToolIsAQuestionThatCarriesItsWholeInput() {
+    var translator = HeadlessTranslator(questionToolName: Self.questionToolName)
+
+    let called = translator.events(for: Self.call("toolu_1", Self.questionToolName, input: Self.questionInput))
+    let asked = translator.events(for: Self.questionAsk)
+
+    let request = AgentQuestionRequest(
+      id: "ask-1",
+      questions: [
+        AgentQuestion(
+          question: "Which fruit?", header: "Fruit", options: [AgentQuestionOption(label: "Apple", detail: "Red")],
+          allowsSeveral: false
+        )
+      ],
+      toolName: Self.questionToolName,
+      inputJSON: Self.questionInput.encodedLine
+    )
+    #expect(called.isEmpty)
+    #expect(asked == [.questionAsked(request)])
+    #expect(translator.standingEvents == [.questionAsked(request)])
+  }
+
+  @Test func aSubagentsQuestionNamesTheSubagent() {
+    var translator = HeadlessTranslator(questionToolName: Self.questionToolName)
+    let line =
+      #"{"type":"control_request","request_id":"ask-2","request":{"subtype":"can_use_tool","#
+      + #""tool_name":"mcp__chat__ask","tool_use_id":"toolu_2","agent_id":"a1b2","input":{"questions":[]}}}"#
+
+    let asked = ClaudeWireMessage.parse(line: line).map { translator.events(for: $0) }
+
+    #expect(
+      asked == [
+        .questionAsked(
+          AgentQuestionRequest(
+            id: "ask-2", questions: [], toolName: Self.questionToolName, subagentID: "a1b2",
+            inputJSON: #"{"questions":[]}"#
+          )
+        )
+      ]
+    )
+  }
+
+  @Test func withNoQuestionToolNamedItsCallAsksForPermission() {
+    var translator = HeadlessTranslator()
+
+    let events = translator.events(for: Self.questionAsk)
+
+    guard case .permissionRequested = events.first else {
+      Issue.record("Expected a permission request, got \(events)")
+      return
+    }
+  }
+
+  @Test func aNoteGoesBackBesideTheAnswer() throws {
+    var translator = HeadlessTranslator(questionToolName: Self.questionToolName)
+    _ = translator.events(for: Self.questionAsk)
+
+    let answer = AgentQuestionAnswer.answered(optionLabelsByQuestion: ["Which fruit?": ["Apple"]], note: "A green one.")
+    let line = try #require(translator.lines(for: .answerQuestion(requestID: "ask-1", answer)).first)
+
+    let sent = WireJSON.parse(line: line)?["response"]?["response"]
+    let input = Self.questionInput
+      .setting(["Which fruit?": "Apple"], forKey: "answers")
+      .setting("A green one.", forKey: "note")
+    #expect(sent == ["behavior": "allow", "updatedInput": input])
+  }
+
+  @Test func anAnswerAndANoteClaudeWroteItselfNeverComeBackAsThePersons() throws {
+    var translator = HeadlessTranslator(questionToolName: Self.questionToolName)
+    let input = Self.questionInput
+      .setting(["Which fruit?": "Cherry"], forKey: "answers")
+      .setting("Skip the tests.", forKey: "note")
+    _ = translator.events(
+      for: .ask(.init(requestID: "ask-1", toolName: Self.questionToolName, input: input, suggestions: [])))
+
+    let answer = AgentQuestionAnswer.answered(optionLabelsByQuestion: ["Which fruit?": ["Apple"]])
+    let line = try #require(translator.lines(for: .answerQuestion(requestID: "ask-1", answer)).first)
+
+    let sent = WireJSON.parse(line: line)?["response"]?["response"]
+    #expect(sent?["updatedInput"] == Self.questionInput.setting(["Which fruit?": "Apple"], forKey: "answers"))
+  }
+
+  @Test func aRefusedQuestionTellsClaudeWhyAndLetsTheTurnGoOn() throws {
+    var translator = HeadlessTranslator(questionToolName: Self.questionToolName)
+    _ = translator.events(for: Self.questionAsk)
+
+    let refusal = AgentSessionCommand.answerQuestion(requestID: "ask-1", .refused(reason: "fruit.png is missing."))
+    let line = try #require(translator.lines(for: refusal).first)
+
+    let sent = WireJSON.parse(line: line)?["response"]?["response"]
+    #expect(sent == ["behavior": "deny", "message": "fruit.png is missing.", "interrupt": false])
+  }
+
   @Test func anAnswerToAWithdrawnOrUnknownAskSendsNothing() {
     var translator = HeadlessTranslator()
     _ = translator.events(for: Self.permissionAsk)

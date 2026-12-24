@@ -406,6 +406,18 @@ await session.send(.message("Why does the widget flicker?"))
   `replyTool: AgentReplyTool(name: "mcp__chat__reply", textArgument: "message")`.
   The main agent's calls of it then arrive as a complete `replyText`, not as tool calls. The app adds the server
   with `--mcp-config` and allows the tool with `--allowedTools`, both through `extraArguments`.
+- **Questions through your own tool**: to let a question carry more than `AskUserQuestion` does, such as files,
+  serve a tool over MCP and name it in the launch: `questionToolName: "mcp__chat__ask"`. Give it `questions` in the
+  shape `AskUserQuestion` has. Its calls then arrive as `questionAsked`, not as tool calls, with everything Claude
+  sent in `inputJSON`. Your tool is called once the question is answered, with `answers` (and the answer's `note`)
+  added to its input, and what it returns is what Claude reads. Mark the tool with
+  `"_meta": {"anthropic/requiresUserInteraction": true}` and leave it out of `--allowedTools`, or Claude Code runs it
+  without asking. Take the built-in tool away with `--disallowedTools AskUserQuestion`. Claude Code does not check the
+  input against your schema: send `refused(reason:)` for one you cannot show, and Claude carries on with the reason.
+  The same answer lets Claude carry on while the question stays open in your app. A sub-agent can call the tool too,
+  which it can't do with `AskUserQuestion`; `subagentID` names the one that asked.
+- **Your own tools**: name them in `toolsReportedWithTheirInput`, and `toolStarted` carries what Claude sent to them
+  in `inputJSON`. For any other tool it carries only a short `detail`.
 - **Settings** change mid-session with `setModel`, `setEffort`, `setPermissionMode` and `rename`, and each comes
   back as an event. None is saved as the account's default. `modelChanged` carries the full model id, which is
   an `AgentModelChoice`'s `resolvedID`; its `id` is the short name `setModel` takes. Every `setPermissionMode`

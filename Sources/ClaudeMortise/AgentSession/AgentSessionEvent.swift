@@ -102,12 +102,20 @@ public nonisolated struct AgentToolCall: Equatable, Sendable, Identifiable {
   public var name: String
   public var detail: String?
   public var subagentID: String?
+  public var inputJSON: String?
 
-  public init(id: String, name: String, detail: String? = nil, subagentID: String? = nil) {
+  public init(
+    id: String,
+    name: String,
+    detail: String? = nil,
+    subagentID: String? = nil,
+    inputJSON: String? = nil
+  ) {
     self.id = id
     self.name = name
     self.detail = detail
     self.subagentID = subagentID
+    self.inputJSON = inputJSON
   }
 }
 
@@ -142,10 +150,22 @@ public nonisolated struct AgentPermissionRequest: Equatable, Sendable, Identifia
 public nonisolated struct AgentQuestionRequest: Equatable, Sendable, Identifiable {
   public var id: String
   public var questions: [AgentQuestion]
+  public var toolName: String
+  public var subagentID: String?
+  public var inputJSON: String
 
-  public init(id: String, questions: [AgentQuestion]) {
+  public init(
+    id: String,
+    questions: [AgentQuestion],
+    toolName: String = AgentPresenceOSC.questionToolName,
+    subagentID: String? = nil,
+    inputJSON: String = "{}"
+  ) {
     self.id = id
     self.questions = questions
+    self.toolName = toolName
+    self.subagentID = subagentID
+    self.inputJSON = inputJSON
   }
 }
 

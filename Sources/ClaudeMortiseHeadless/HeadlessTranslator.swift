@@ -20,6 +20,8 @@ nonisolated struct HeadlessTranslator: Sendable {
   }
 
   private let replyTool: AgentReplyTool?
+  private let questionToolName: String?
+  private let toolsReportedWithTheirInput: Set<String>
   private let makeMessageID: @Sendable () -> String
   private var sentControlRequestCount = 0
   private var idOfMessageRunningItsTurn: String?
@@ -47,9 +49,13 @@ nonisolated struct HeadlessTranslator: Sendable {
 
   init(
     replyTool: AgentReplyTool? = nil,
+    questionToolName: String? = nil,
+    toolsReportedWithTheirInput: Set<String> = [],
     makeMessageID: @escaping @Sendable () -> String = newMessageID
   ) {
     self.replyTool = replyTool
+    self.questionToolName = questionToolName
+    self.toolsReportedWithTheirInput = toolsReportedWithTheirInput
     self.makeMessageID = makeMessageID
   }
 }
@@ -138,9 +144,9 @@ nonisolated extension HeadlessTranslator {
   }
 
   private mutating func answerLines(
-    to requestID: String, of kind: ClaudeWireMessage.Ask.Kind, answer: (ClaudeWireMessage.Ask) -> WireJSON
+    to requestID: String, of expectedKind: ClaudeWireMessage.Ask.Kind, answer: (ClaudeWireMessage.Ask) -> WireJSON
   ) -> [String] {
-    guard let ask = openAsksByRequestID[requestID], ask.kind == kind else { return [] }
+    guard let ask = openAsksByRequestID[requestID], kind(of: ask) == expectedKind else { return [] }
 
     openAsksByRequestID[requestID] = nil
 
@@ -152,7 +158,7 @@ nonisolated extension HeadlessTranslator {
     case .allowOnce:
       allowing(ask.input)
     case .allowAlways:
-      allowing(ask.input).adding(.array(ask.suggestionsThatAlwaysAllow), forKey: "updatedPermissions")
+      allowing(ask.input).setting(.array(ask.suggestionsThatAlwaysAllow), forKey: "updatedPermissions")
     case .deny:
       denying(denialThatStopsTheTurn, stopsTheTurn: true)
     }
@@ -160,11 +166,21 @@ nonisolated extension HeadlessTranslator {
 
   private static func questionAnswer(_ answer: AgentQuestionAnswer, to ask: ClaudeWireMessage.Ask) -> WireJSON {
     switch answer {
-    case .answered(let optionLabelsByQuestion):
-      allowing(ask.input.adding(.object(optionLabelsByQuestion.mapValues(answerText)), forKey: "answers"))
+    case .answered(let optionLabelsByQuestion, let note):
+      allowing(answered(ask.input, optionLabelsByQuestion, note: note))
     case .declined:
       denying(declinedQuestion, stopsTheTurn: true)
+    case .refused(let reason):
+      denying(reason, stopsTheTurn: false)
     }
+  }
+
+  private static func answered(
+    _ input: WireJSON, _ optionLabelsByQuestion: [String: [String]], note: String?
+  ) -> WireJSON {
+    input
+      .setting(.object(optionLabelsByQuestion.mapValues(answerText)), forKey: "answers")
+      .setting(note.map(WireJSON.string), forKey: "note")
   }
 
   private static func planAnswer(_ answer: AgentPlanAnswer, to ask: ClaudeWireMessage.Ask) -> WireJSON {
@@ -196,7 +212,7 @@ nonisolated extension HeadlessTranslator {
       return eventsAboutTheSessionAsAWhole(for: message)
     case .ask(let ask):
       openAsksByRequestID[ask.requestID] = ask
-      return [Self.askEvent(ask)]
+      return [askEvent(ask)]
     case .askWithdrawn(let requestID):
       openAsksByRequestID[requestID] = nil
       return [.requestWithdrawn(requestID: requestID)]
@@ -365,7 +381,7 @@ nonisolated extension HeadlessTranslator {
         guard assistant.subagentID == nil else { continue }
 
         events.append(.replyText(AgentReplyText(id: takeReplyID(finishing: assistant), text: text, isComplete: true)))
-      case .toolUse(let id, let name, _) where AgentPresenceOSC.unannouncedTools.contains(name):
+      case .toolUse(let id, let name, _) where isUnannounced(name):
         unannouncedCallIDs.insert(id)
       case .toolUse(let id, let name, let input) where isReplyTool(name, calledBy: assistant):
         unannouncedCallIDs.insert(id)
@@ -374,13 +390,20 @@ nonisolated extension HeadlessTranslator {
         toDoReportSourcesByCallID[id] = ToDoReportSource(toolName: name, input: input)
         events.append(
           .toolStarted(
-            AgentToolCall(id: id, name: name, detail: Self.detail(of: input), subagentID: assistant.subagentID)
+            AgentToolCall(
+              id: id, name: name, detail: Self.detail(of: input), subagentID: assistant.subagentID,
+              inputJSON: toolsReportedWithTheirInput.contains(name) ? input.encodedLine : nil
+            )
           )
         )
       }
     }
 
     return events
+  }
+
+  private func isUnannounced(_ toolName: String) -> Bool {
+    toolName == questionToolName || AgentPresenceOSC.unannouncedTools.contains(toolName)
   }
 
   private func isReplyTool(_ name: String, calledBy assistant: ClaudeWireMessage.Assistant) -> Bool {
@@ -455,18 +478,28 @@ nonisolated extension HeadlessTranslator {
       status.map(AgentSessionEvent.statusChanged),
     ].compactMap(\.self)
     let subagents = runningSubagentsByID.values.sorted { $0.id < $1.id }.map(AgentSessionEvent.subagentStarted)
-    let asks = openAsksByRequestID.values.sorted { $0.requestID < $1.requestID }.map(Self.askEvent)
+    let asks = openAsksByRequestID.values.sorted { $0.requestID < $1.requestID }.map(askEvent)
 
     return sessionFacts + subagents + asks
   }
 }
 
 nonisolated extension HeadlessTranslator {
-  private static func askEvent(_ ask: ClaudeWireMessage.Ask) -> AgentSessionEvent {
-    switch ask.kind {
+  private func kind(of ask: ClaudeWireMessage.Ask) -> ClaudeWireMessage.Ask.Kind {
+    ask.toolName == questionToolName ? .question : ask.kindByClaudesOwnTools
+  }
+
+  private func askEvent(_ ask: ClaudeWireMessage.Ask) -> AgentSessionEvent {
+    switch kind(of: ask) {
     case .question:
       .questionAsked(
-        AgentQuestionRequest(id: ask.requestID, questions: (ask.input["questions"]?.array ?? []).map(question))
+        AgentQuestionRequest(
+          id: ask.requestID,
+          questions: (ask.input["questions"]?.array ?? []).map(Self.question),
+          toolName: ask.toolName,
+          subagentID: ask.subagentID,
+          inputJSON: ask.input.encodedLine
+        )
       )
     case .plan:
       .planProposed(AgentPlanProposal(id: ask.requestID, plan: ask.input["plan"]?.string ?? ""))
@@ -476,8 +509,8 @@ nonisolated extension HeadlessTranslator {
           id: ask.requestID,
           toolCallID: ask.toolCallID,
           toolName: ask.toolName,
-          detail: permissionDetail(of: ask),
-          alwaysAllowRules: ask.suggestionsThatAlwaysAllow.flatMap(ruleSummaries)
+          detail: Self.permissionDetail(of: ask),
+          alwaysAllowRules: ask.suggestionsThatAlwaysAllow.flatMap(Self.ruleSummaries)
         )
       )
     }
