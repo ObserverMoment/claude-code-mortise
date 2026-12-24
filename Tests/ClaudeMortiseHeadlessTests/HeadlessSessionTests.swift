@@ -16,7 +16,8 @@ struct HeadlessSessionTests {
 
   static let launch = AgentSessionLaunch(
     workingDirectory: URL(filePath: "/tmp/project"), model: "claude-haiku-5-5",
-    replyTool: AgentReplyTool(name: "mcp__chat__reply", textArgument: "message")
+    replyTool: AgentReplyTool(name: "mcp__chat__reply", textArgument: "message"),
+    questionToolName: "mcp__chat__ask", toolsReportedWithTheirInput: ["mcp__chat__close"]
   )
   static let messageID = "11111111-1111-4111-8111-111111111111"
   static let messageTakenUp =
@@ -27,6 +28,13 @@ struct HeadlessSessionTests {
   static let callOfTheReplyTool =
     #"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_1","#
     + #""name":"mcp__chat__reply","input":{"message":"Here they are."}}]}}"#
+
+  static let callOfTheQuestionTool =
+    #"{"type":"control_request","request_id":"req-3","request":{"subtype":"can_use_tool","#
+    + #""tool_name":"mcp__chat__ask","tool_use_id":"toolu_2","input":{"questions":[]}}}"#
+  static let callOfTheClosingTool =
+    #"{"type":"assistant","message":{"id":"msg_2","content":[{"type":"tool_use","id":"toolu_3","#
+    + #""name":"mcp__chat__close","input":{"answers":{}}}]}}"#
 
   static let clear = #"{"type":"conversation_reset","trigger":"clear"}"#
 
@@ -108,6 +116,28 @@ struct HeadlessSessionTests {
     #expect(
       await events.next() == .replyText(AgentReplyText(id: "toolu_1", text: "Here they are.", isComplete: true))
     )
+  }
+
+  @Test func aCallOfTheQuestionToolTheLaunchNamesIsAQuestion() async {
+    let harness = Self.harness()
+    var events = harness.session.events.makeAsyncIterator()
+
+    harness.claudeSays.yield(.line(Self.callOfTheQuestionTool))
+
+    let request = AgentQuestionRequest(
+      id: "req-3", questions: [], toolName: "mcp__chat__ask", inputJSON: #"{"questions":[]}"#
+    )
+    #expect(await events.next() == .questionAsked(request))
+  }
+
+  @Test func aCallOfAToolTheLaunchWantsInFullIsReportedWithItsInput() async {
+    let harness = Self.harness()
+    var events = harness.session.events.makeAsyncIterator()
+
+    harness.claudeSays.yield(.line(Self.callOfTheClosingTool))
+
+    let call = AgentToolCall(id: "toolu_3", name: "mcp__chat__close", inputJSON: #"{"answers":{}}"#)
+    #expect(await events.next() == .toolStarted(call))
   }
 
   @Test func aTakenBackMessageIsCutOnceItsStoppedTurnHasEnded() async {
