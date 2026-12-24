@@ -384,6 +384,25 @@ struct HeadlessTranslatorTests {
     )
   }
 
+  @Test func onlyACallOfAToolTheAppNamedCarriesItsInput() {
+    var translator = HeadlessTranslator(toolsReportedWithTheirInput: ["mcp__chat__close"])
+    let input: WireJSON = ["answers": ["Which fruit?": "Apple"]]
+
+    let named = translator.events(for: Self.call("toolu_1", "mcp__chat__close", input: input))
+    let other = translator.events(for: Self.call("toolu_2", "mcp__other__close", input: input))
+
+    #expect(
+      named == [
+        .toolStarted(
+          AgentToolCall(
+            id: "toolu_1", name: "mcp__chat__close", inputJSON: #"{"answers":{"Which fruit?":"Apple"}}"#
+          )
+        )
+      ]
+    )
+    #expect(other == [.toolStarted(AgentToolCall(id: "toolu_2", name: "mcp__other__close"))])
+  }
+
   static let questionTool = "mcp__chat__ask"
   static let questionInput: WireJSON = [
     "questions": [

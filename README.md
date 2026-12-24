@@ -414,6 +414,9 @@ await session.send(.message("Why does the widget flicker?"))
   `"_meta": {"anthropic/requiresUserInteraction": true}` and leave it out of `--allowedTools`, or Claude Code runs it
   without asking. Take the built-in tool away with `--disallowedTools AskUserQuestion`. Claude Code does not check the
   input against your schema: send `refused(reason:)` for one you cannot show, and Claude carries on with the reason.
+  The same answer lets Claude carry on while the question stays open in your app.
+- **Your own tools**: name them in `toolsReportedWithTheirInput`, and `toolStarted` carries what Claude sent to them
+  in `inputJSON`. For any other tool it carries only a short `detail`.
 - **Settings** change mid-session with `setModel`, `setEffort`, `setPermissionMode` and `rename`, and each comes
   back as an event. None is saved as the account's default. `modelChanged` carries the full model id, which is
   an `AgentModelChoice`'s `resolvedID`; its `id` is the short name `setModel` takes. Every `setPermissionMode`

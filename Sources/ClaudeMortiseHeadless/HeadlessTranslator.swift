@@ -21,6 +21,7 @@ nonisolated struct HeadlessTranslator: Sendable {
 
   private let replyTool: AgentReplyTool?
   private let questionTool: String?
+  private let toolsReportedWithTheirInput: Set<String>
   private let makeMessageID: @Sendable () -> String
   private var sentControlRequestCount = 0
   private var idOfMessageRunningItsTurn: String?
@@ -49,10 +50,12 @@ nonisolated struct HeadlessTranslator: Sendable {
   init(
     replyTool: AgentReplyTool? = nil,
     questionTool: String? = nil,
+    toolsReportedWithTheirInput: Set<String> = [],
     makeMessageID: @escaping @Sendable () -> String = newMessageID
   ) {
     self.replyTool = replyTool
     self.questionTool = questionTool
+    self.toolsReportedWithTheirInput = toolsReportedWithTheirInput
     self.makeMessageID = makeMessageID
   }
 }
@@ -387,7 +390,10 @@ nonisolated extension HeadlessTranslator {
         toDoReportSourcesByCallID[id] = ToDoReportSource(toolName: name, input: input)
         events.append(
           .toolStarted(
-            AgentToolCall(id: id, name: name, detail: Self.detail(of: input), subagentID: assistant.subagentID)
+            AgentToolCall(
+              id: id, name: name, detail: Self.detail(of: input), subagentID: assistant.subagentID,
+              inputJSON: toolsReportedWithTheirInput.contains(name) ? input.encodedLine : nil
+            )
           )
         )
       }

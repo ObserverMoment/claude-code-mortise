@@ -102,12 +102,20 @@ public nonisolated struct AgentToolCall: Equatable, Sendable, Identifiable {
   public var name: String
   public var detail: String?
   public var subagentID: String?
+  public var inputJSON: String?
 
-  public init(id: String, name: String, detail: String? = nil, subagentID: String? = nil) {
+  public init(
+    id: String,
+    name: String,
+    detail: String? = nil,
+    subagentID: String? = nil,
+    inputJSON: String? = nil
+  ) {
     self.id = id
     self.name = name
     self.detail = detail
     self.subagentID = subagentID
+    self.inputJSON = inputJSON
   }
 }
 
