@@ -14,10 +14,11 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
     var requestID: String
     var toolName: String
     var toolCallID: String?
+    var subagentID: String?
     var input: WireJSON
     var suggestions: [WireJSON]
 
-    var kind: Kind {
+    var kindByClaudesOwnTools: Kind {
       switch toolName {
       case AgentPresenceOSC.questionToolName: .question
       case AgentPresenceOSC.planToolName: .plan
@@ -119,6 +120,7 @@ nonisolated extension ClaudeWireMessage {
         requestID: requestID,
         toolName: toolName,
         toolCallID: request["tool_use_id"]?.string,
+        subagentID: request["agent_id"]?.string,
         input: request["input"] ?? [:],
         suggestions: request["permission_suggestions"]?.array ?? []
       )

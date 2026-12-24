@@ -15,7 +15,7 @@ extension AgentSession {
     }
 
     var translator = HeadlessTranslator(
-      replyTool: launch.replyTool, questionTool: launch.questionTool,
+      replyTool: launch.replyTool, questionToolName: launch.questionToolName,
       toolsReportedWithTheirInput: launch.toolsReportedWithTheirInput, makeMessageID: makeMessageID)
     if !process.joinedARunningSession {
       for line in translator.openingLines() {

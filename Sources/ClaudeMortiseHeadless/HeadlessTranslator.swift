@@ -20,7 +20,7 @@ nonisolated struct HeadlessTranslator: Sendable {
   }
 
   private let replyTool: AgentReplyTool?
-  private let questionTool: String?
+  private let questionToolName: String?
   private let toolsReportedWithTheirInput: Set<String>
   private let makeMessageID: @Sendable () -> String
   private var sentControlRequestCount = 0
@@ -49,12 +49,12 @@ nonisolated struct HeadlessTranslator: Sendable {
 
   init(
     replyTool: AgentReplyTool? = nil,
-    questionTool: String? = nil,
+    questionToolName: String? = nil,
     toolsReportedWithTheirInput: Set<String> = [],
     makeMessageID: @escaping @Sendable () -> String = newMessageID
   ) {
     self.replyTool = replyTool
-    self.questionTool = questionTool
+    self.questionToolName = questionToolName
     self.toolsReportedWithTheirInput = toolsReportedWithTheirInput
     self.makeMessageID = makeMessageID
   }
@@ -144,9 +144,9 @@ nonisolated extension HeadlessTranslator {
   }
 
   private mutating func answerLines(
-    to requestID: String, of kind: ClaudeWireMessage.Ask.Kind, answer: (ClaudeWireMessage.Ask) -> WireJSON
+    to requestID: String, of expectedKind: ClaudeWireMessage.Ask.Kind, answer: (ClaudeWireMessage.Ask) -> WireJSON
   ) -> [String] {
-    guard let ask = openAsksByRequestID[requestID], self.kind(of: ask) == kind else { return [] }
+    guard let ask = openAsksByRequestID[requestID], kind(of: ask) == expectedKind else { return [] }
 
     openAsksByRequestID[requestID] = nil
 
@@ -158,7 +158,7 @@ nonisolated extension HeadlessTranslator {
     case .allowOnce:
       allowing(ask.input)
     case .allowAlways:
-      allowing(ask.input).adding(.array(ask.suggestionsThatAlwaysAllow), forKey: "updatedPermissions")
+      allowing(ask.input).setting(.array(ask.suggestionsThatAlwaysAllow), forKey: "updatedPermissions")
     case .deny:
       denying(denialThatStopsTheTurn, stopsTheTurn: true)
     }
@@ -178,9 +178,9 @@ nonisolated extension HeadlessTranslator {
   private static func answered(
     _ input: WireJSON, _ optionLabelsByQuestion: [String: [String]], note: String?
   ) -> WireJSON {
-    let withAnswers = input.adding(.object(optionLabelsByQuestion.mapValues(answerText)), forKey: "answers")
-
-    return note.map { withAnswers.adding(.string($0), forKey: "note") } ?? withAnswers
+    input
+      .setting(.object(optionLabelsByQuestion.mapValues(answerText)), forKey: "answers")
+      .setting(note.map(WireJSON.string), forKey: "note")
   }
 
   private static func planAnswer(_ answer: AgentPlanAnswer, to ask: ClaudeWireMessage.Ask) -> WireJSON {
@@ -403,7 +403,7 @@ nonisolated extension HeadlessTranslator {
   }
 
   private func isUnannounced(_ toolName: String) -> Bool {
-    toolName == questionTool || AgentPresenceOSC.unannouncedTools.contains(toolName)
+    toolName == questionToolName || AgentPresenceOSC.unannouncedTools.contains(toolName)
   }
 
   private func isReplyTool(_ name: String, calledBy assistant: ClaudeWireMessage.Assistant) -> Bool {
@@ -486,7 +486,7 @@ nonisolated extension HeadlessTranslator {
 
 nonisolated extension HeadlessTranslator {
   private func kind(of ask: ClaudeWireMessage.Ask) -> ClaudeWireMessage.Ask.Kind {
-    ask.toolName == questionTool ? .question : ask.kind
+    ask.toolName == questionToolName ? .question : ask.kindByClaudesOwnTools
   }
 
   private func askEvent(_ ask: ClaudeWireMessage.Ask) -> AgentSessionEvent {
@@ -497,6 +497,7 @@ nonisolated extension HeadlessTranslator {
           id: ask.requestID,
           questions: (ask.input["questions"]?.array ?? []).map(Self.question),
           toolName: ask.toolName,
+          subagentID: ask.subagentID,
           inputJSON: ask.input.encodedLine
         )
       )

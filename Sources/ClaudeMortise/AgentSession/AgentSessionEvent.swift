@@ -151,17 +151,20 @@ public nonisolated struct AgentQuestionRequest: Equatable, Sendable, Identifiabl
   public var id: String
   public var questions: [AgentQuestion]
   public var toolName: String
+  public var subagentID: String?
   public var inputJSON: String
 
   public init(
     id: String,
     questions: [AgentQuestion],
     toolName: String = AgentPresenceOSC.questionToolName,
+    subagentID: String? = nil,
     inputJSON: String = "{}"
   ) {
     self.id = id
     self.questions = questions
     self.toolName = toolName
+    self.subagentID = subagentID
     self.inputJSON = inputJSON
   }
 }
