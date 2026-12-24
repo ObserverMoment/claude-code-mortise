@@ -142,10 +142,19 @@ public nonisolated struct AgentPermissionRequest: Equatable, Sendable, Identifia
 public nonisolated struct AgentQuestionRequest: Equatable, Sendable, Identifiable {
   public var id: String
   public var questions: [AgentQuestion]
+  public var toolName: String
+  public var inputJSON: String
 
-  public init(id: String, questions: [AgentQuestion]) {
+  public init(
+    id: String,
+    questions: [AgentQuestion],
+    toolName: String = AgentPresenceOSC.questionToolName,
+    inputJSON: String = "{}"
+  ) {
     self.id = id
     self.questions = questions
+    self.toolName = toolName
+    self.inputJSON = inputJSON
   }
 }
 

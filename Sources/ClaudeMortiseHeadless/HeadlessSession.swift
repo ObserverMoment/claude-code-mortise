@@ -14,7 +14,8 @@ extension AgentSession {
       return .ended(.failedToStart(error.localizedDescription))
     }
 
-    var translator = HeadlessTranslator(replyTool: launch.replyTool, makeMessageID: makeMessageID)
+    var translator = HeadlessTranslator(
+      replyTool: launch.replyTool, questionTool: launch.questionTool, makeMessageID: makeMessageID)
     if !process.joinedARunningSession {
       for line in translator.openingLines() {
         process.write(line)

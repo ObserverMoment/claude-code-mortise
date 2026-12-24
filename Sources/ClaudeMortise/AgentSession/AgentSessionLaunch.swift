@@ -18,6 +18,7 @@ public nonisolated struct AgentSessionLaunch: Equatable, Sendable {
   public var extraArguments: [String]
   public var sessionFolder: URL?
   public var replyTool: AgentReplyTool?
+  public var questionTool: String?
 
   public init(
     workingDirectory: URL,
@@ -31,7 +32,8 @@ public nonisolated struct AgentSessionLaunch: Equatable, Sendable {
     toolDirectory: URL? = nil,
     extraArguments: [String] = [],
     sessionFolder: URL? = nil,
-    replyTool: AgentReplyTool? = nil
+    replyTool: AgentReplyTool? = nil,
+    questionTool: String? = nil
   ) {
     self.workingDirectory = workingDirectory
     self.configDirectory = configDirectory
@@ -45,6 +47,7 @@ public nonisolated struct AgentSessionLaunch: Equatable, Sendable {
     self.extraArguments = extraArguments
     self.sessionFolder = sessionFolder
     self.replyTool = replyTool
+    self.questionTool = questionTool
   }
 }
 
