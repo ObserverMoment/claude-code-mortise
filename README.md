@@ -116,7 +116,7 @@ run (macOS caps a socket path at 104 bytes), tabs fall back to a plain shell wit
 | `ClaudeMortise` | Names, tab environment, the plugin and hooks, signal parsing, the zmx client and watchers, the app's socket server, what the user is looking at (`UserViewBindings`), the bundled zmx and Ghostty resources |
 | `ClaudeMortiseTool` | The command kit: `--json`, `--dry-run`, `--confirm`, `ToolFailure`, `AppSocket`, the `user-view` and `show` commands, the skill builder |
 | `GhosttyKit` | The prebuilt, patched Ghostty framework, downloaded from this repository's releases |
-| `ClaudeMortiseTerminal` | One Ghostty terminal as a SwiftUI view, with a scroll bar over its history: `TerminalSurface`, `TerminalSurfaceView`, `TerminalLaunch` |
+| `ClaudeMortiseTerminal` | One Ghostty terminal as a SwiftUI view, with a scroll bar over its history: `TerminalSurface`, `TerminalSurfaceView`, `TerminalLaunch`; and `QuitPrompt`, which asks about open sessions on quit |
 | `ClaudeMortiseHeadless` | Claude Code with no terminal: `HeadlessSessionClient` starts a session that speaks the core's `AgentSession` events and commands. Links no Ghostty |
 
 ## Adopting it in an app
@@ -306,7 +306,7 @@ and show one again in a new `TerminalSurfaceView`.
 An app with one terminal can skip all of the above and step 8: `TerminalSession.live(toolSocketPath:)` owns the
 surface, its zmx session (saved across launches), the title, progress and Claude's status (`ClaudeStatus`: busy,
 needs input, idle), all observable. Call `open(in:)` when the terminal is first shown, `startClaude()` to type
-`claude`, and `restart(in:)` once `hasEnded` is true.
+`claude`, `restart(in:)` once `hasEnded` is true, and `end()` to close the terminal and its zmx session.
 
 Set `takesKeyboardFocusWhenShown` for a terminal that opens on request, such as a dock. To move the keyboard to a
 kept terminal, such as on a tab switch, call `takeKeyboardFocus()`: a shown terminal takes it at once, and a hidden
@@ -332,7 +332,35 @@ watchers.onOSCSequence = { tabID, sequence in
 Call `restart(surfaceID:)` when a tab's terminal starts, `reconcile(surfaceIDs:)` when tabs open or close, and
 `stopAll()` on quit. Feed progress reports through a `TerminalProgressTracker` per tab.
 
-### 9. Retire the old setup in ~/.claude
+### 9. Ask about open sessions on quit
+
+zmx keeps sessions running after the app quits, idle ones too, so ask before leaving them behind. Keep one
+`QuitPrompt` (in `ClaudeMortiseTerminal`) in the app delegate:
+
+```swift
+let quitPrompt = QuitPrompt(
+  plan: { .askingIfAnyIsOpen(await openSessions()) },
+  closeSessions: { await endSessions() })
+
+func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+  quitPrompt.reply(to: sender)
+}
+```
+
+It lists each `OpenSession` with Claude's status and offers to close them all, keep them running or cancel. With
+nothing open the app just quits. List what zmx still runs (`ZmxClient.live.listSessionsWithClients()`), not only the
+terminals on screen: a session kept from an earlier launch counts before its terminal is shown. `TerminalSession`
+answers both with `sessionThatOutlivesTheApp` and `end()`. For a setting that never asks or always closes, return
+`.quit(closingSessions:)` or a `QuitQuestion` of your own.
+
+It never asks while macOS logs out, restarts or shuts down, or when a script quits the app with `saving no`. Quit the
+app that way in an installer, so a swap waits for nobody and leaves the sessions running:
+
+```bash
+osascript -e 'tell application id "com.example.tally" to quit saving no'
+```
+
+### 10. Retire the old setup in ~/.claude
 
 Once the plugin carries the hooks and the skill, the app's old copies must go, or Claude runs every hook twice.
 At each launch:

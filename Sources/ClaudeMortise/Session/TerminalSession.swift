@@ -26,6 +26,7 @@ public final class TerminalSession {
     public var clock: any Clock<Duration>
     public var zmxExecutablePath: @MainActor () -> String?
     public var zmxSessionIsRunning: @MainActor (String) -> Bool
+    public var endZmxSession: @MainActor (String) async -> Void
     public var toolSocketPath: @MainActor () -> String?
     public var makeSurface: @MainActor (TerminalSessionLaunch) -> any TerminalSessionSurface
 
@@ -37,6 +38,7 @@ public final class TerminalSession {
       zmxSessionIsRunning: @escaping @MainActor (String) -> Bool = { session in
         FileManager.default.fileExists(atPath: "\(ZmxSocketBudget.socketDir())/\(session)")
       },
+      endZmxSession: @escaping @MainActor (String) async -> Void = { await ZmxClient.live.killSession($0) },
       toolSocketPath: @escaping @MainActor () -> String? = { nil },
       makeSurface: @escaping @MainActor (TerminalSessionLaunch) -> any TerminalSessionSurface
     ) {
@@ -45,6 +47,7 @@ public final class TerminalSession {
       self.clock = clock
       self.zmxExecutablePath = zmxExecutablePath
       self.zmxSessionIsRunning = zmxSessionIsRunning
+      self.endZmxSession = endZmxSession
       self.toolSocketPath = toolSocketPath
       self.makeSurface = makeSurface
     }
@@ -54,6 +57,7 @@ public final class TerminalSession {
   public static let savedClaudeStatusKey = "terminalClaudeStatus"
   public static let variableThatStopsZmxDetaching = "ZMX_NO_DETACH_KEY"
   public static let commandLineThatStartsClaude = "claude"
+  public static let nameOfAnUntitledTerminal = "Terminal"
 
   public private(set) var surface: (any TerminalSessionSurface)?
   public private(set) var title: String?
@@ -82,6 +86,15 @@ public final class TerminalSession {
 
   public var canStartClaude: Bool { surface != nil && claudeStatus == nil }
 
+  public var sessionThatOutlivesTheApp: OpenSession? {
+    guard let savedSurfaceID, services.zmxSessionIsRunning(ZmxSessionID.make(surfaceID: savedSurfaceID)) else {
+      return nil
+    }
+
+    let shownTitle = title.flatMap { $0.isEmpty ? nil : $0 }
+    return OpenSession(name: shownTitle ?? Self.nameOfAnUntitledTerminal, status: claudeStatus)
+  }
+
   public func open(in folder: URL?) {
     guard !hasEnded else { return }
 
@@ -93,6 +106,13 @@ public final class TerminalSession {
 
     hasEnded = false
     startSurface(in: folder)
+  }
+
+  public func end() async {
+    guard let savedSurfaceID else { return }
+
+    sessionEnded()
+    await services.endZmxSession(ZmxSessionID.make(surfaceID: savedSurfaceID))
   }
 
   public func startClaude() {

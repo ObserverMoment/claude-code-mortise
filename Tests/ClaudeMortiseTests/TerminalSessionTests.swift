@@ -34,7 +34,8 @@ struct TerminalSessionTests {
   var defaults: UserDefaults { UserDefaults(suiteName: defaultsName)! }
 
   func session(
-    zmxPath: String? = TerminalSessionTests.zmxPath, zmxSessionIsRunning: Bool = true
+    zmxPath: String? = TerminalSessionTests.zmxPath, zmxSessionIsRunning: Bool = true,
+    endZmxSession: @escaping @MainActor (String) -> Void = { _ in }
   ) -> TerminalSession {
     TerminalSession(
       services: TerminalSession.Services(
@@ -43,6 +44,7 @@ struct TerminalSessionTests {
         clock: TestClock(),
         zmxExecutablePath: { zmxPath },
         zmxSessionIsRunning: { _ in zmxSessionIsRunning },
+        endZmxSession: { endZmxSession($0) },
         toolSocketPath: { "/tmp/tally-dev-501/pid-7" },
         makeSurface: { FakeSurface(launch: $0) }))
   }
@@ -251,5 +253,59 @@ struct TerminalSessionTests {
 
     #expect(afterRelaunch.claudeStatus == nil)
     #expect(afterRelaunch.canStartClaude)
+  }
+
+  @Test func aTerminalNeverOpenedLeavesNothingRunning() {
+    defer { defaults.removePersistentDomain(forName: defaultsName) }
+
+    #expect(session().sessionThatOutlivesTheApp == nil)
+  }
+
+  @Test func anOpenTerminalOutlivesTheAppUnderItsTitleAndClaudesStatus() throws {
+    defer { defaults.removePersistentDomain(forName: defaultsName) }
+    let session = session()
+    session.open(in: nil)
+    #expect(session.sessionThatOutlivesTheApp == OpenSession(name: "Terminal", status: nil))
+
+    let surfaceID = try surface(of: session).launch.surfaceID
+    session.receive(Self.signal(2, "Fix the login page"), from: surfaceID)
+    session.receive(Self.signal(for: .busy), from: surfaceID)
+    #expect(session.sessionThatOutlivesTheApp == OpenSession(name: "Fix the login page", status: .busy))
+  }
+
+  @Test func aTerminalKeptFromAnEarlierLaunchStillCountsBeforeItIsShown() {
+    defer { defaults.removePersistentDomain(forName: defaultsName) }
+    session().open(in: nil)
+
+    #expect(session().sessionThatOutlivesTheApp == OpenSession(name: "Terminal", status: nil))
+    #expect(session(zmxSessionIsRunning: false).sessionThatOutlivesTheApp == nil)
+  }
+
+  @Test func endingClosesTheTerminalAndItsZmxSessionSoTheNextLaunchStartsAfresh() async throws {
+    defer { defaults.removePersistentDomain(forName: defaultsName) }
+    var ended: [String] = []
+    let session = session(endZmxSession: { ended.append($0) })
+    session.open(in: nil)
+    let surface = try surface(of: session)
+
+    await session.end()
+
+    #expect(ended == [ZmxSessionID.make(surfaceID: surface.launch.surfaceID)])
+    #expect(surface.isClosed)
+    #expect(session.hasEnded)
+    #expect(session.sessionThatOutlivesTheApp == nil)
+    #expect(defaults.string(forKey: TerminalSession.savedSurfaceIDKey) == nil)
+  }
+
+  @Test func endingATerminalNotShownThisLaunchStillEndsItsZmxSession() async throws {
+    defer { defaults.removePersistentDomain(forName: defaultsName) }
+    session().open(in: nil)
+    let saved = try #require(defaults.string(forKey: TerminalSession.savedSurfaceIDKey))
+    let savedID = try #require(UUID(uuidString: saved))
+    var ended: [String] = []
+
+    await session(endZmxSession: { ended.append($0) }).end()
+
+    #expect(ended == [ZmxSessionID.make(surfaceID: savedID)])
   }
 }
