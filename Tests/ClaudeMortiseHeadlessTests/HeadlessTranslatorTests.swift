@@ -254,6 +254,25 @@ struct HeadlessTranslatorTests {
     #expect(turnedOff == [.remoteControlChanged(.off)])
   }
 
+  @Test func remoteControlIsFollowedThroughTheLinesClaudeCodeSends() throws {
+    var translator = HeadlessTranslator()
+    let turnOn = try Self.requestID(in: translator.lines(for: .turnOnRemoteControl(name: "Fix the widget")))
+    let turnOff = try Self.requestID(in: translator.lines(for: .turnOffRemoteControl))
+
+    let lines = [
+      #"{"type":"system","subtype":"bridge_state","state":"ready"}"#,
+      #"{"type":"control_response","response":{"subtype":"success","request_id":"\#(turnOn)","response":"#
+        + #"{"session_url":"https://claude.ai/code/session_1","connect_url":"https://claude.ai/code?environment=","#
+        + #""environment_id":"","bridge_epoch":1,"bridge_session_id":"cse_1","keeps_session_on_exit":false}}}"#,
+      #"{"type":"system","subtype":"bridge_state","state":"connected","bridge_epoch":1}"#,
+      #"{"type":"control_response","response":{"subtype":"success","request_id":"\#(turnOff)"}}"#,
+    ]
+    let events = lines.compactMap(ClaudeWireMessage.parse).flatMap { translator.events(for: $0) }
+
+    #expect(
+      events == [.remoteControlChanged(.connected(Self.remoteControlAddress)), .remoteControlChanged(.off)])
+  }
+
   @Test func anotherSettingsReadLeavesRemoteControlOn() {
     var translator = HeadlessTranslator()
     _ = translator.events(for: .remoteControlTurnedOn(Self.remoteControlAddress))
@@ -810,11 +829,16 @@ struct HeadlessTranslatorTests {
     #expect(takenUp == [.messageTakenUp("Fix the tests", opensTurn: true)])
   }
 
-  @Test func aMessageThisAppDidNotSendIsNotReported() {
+  @Test func aMessageThisAppDidNotSendIsNamedByItsID() {
     var translator = HeadlessTranslator()
+    let id = "sent-from-the-claude-app"
 
-    #expect(translator.events(for: .messageStepped(messageID: "sent-by-another-app", .received)).isEmpty)
-    #expect(translator.events(for: .messageStepped(messageID: "sent-by-another-app", .takenUp)).isEmpty)
+    #expect(
+      translator.events(for: .messageStepped(messageID: id, .received)) == [.messageFromElsewhereReceived(id: id)])
+    #expect(
+      translator.events(for: .messageStepped(messageID: id, .takenUp))
+        == [.messageFromElsewhereTakenUp(id: id, opensTurn: true)])
+    #expect(translator.events(for: .messageStepped(messageID: id, .completed)).isEmpty)
   }
 
   @Test func onlyTheFirstMessageTakenUpSinceTheLastTurnEndedOpensATurn() {

@@ -408,13 +408,21 @@ nonisolated extension HeadlessTranslator {
   private mutating func follow(_ step: ClaudeWireMessage.MessageStep, of messageID: String) -> [AgentSessionEvent] {
     switch step {
     case .received:
-      return textsOfMessagesNotTakenUpByID[messageID].map { [.messageReceived($0)] } ?? []
+      guard let text = textsOfMessagesNotTakenUpByID[messageID] else {
+        return [.messageFromElsewhereReceived(id: messageID)]
+      }
+
+      return [.messageReceived(text)]
     case .takenUp:
-      let text = textsOfMessagesNotTakenUpByID.removeValue(forKey: messageID)
       let opensTurn = !isTurnOpen
       isTurnOpen = true
       idOfMessageRunningItsTurn = opensTurn ? messageID : nil
-      return text.map { [.messageTakenUp($0, opensTurn: opensTurn)] } ?? []
+
+      guard let text = textsOfMessagesNotTakenUpByID.removeValue(forKey: messageID) else {
+        return [.messageFromElsewhereTakenUp(id: messageID, opensTurn: opensTurn)]
+      }
+
+      return [.messageTakenUp(text, opensTurn: opensTurn)]
     case .completed, .cancelled:
       textsOfMessagesNotTakenUpByID[messageID] = nil
       if idOfMessageRunningItsTurn == messageID { idOfMessageRunningItsTurn = nil }

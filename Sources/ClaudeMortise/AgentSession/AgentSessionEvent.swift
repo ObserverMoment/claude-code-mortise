@@ -5,6 +5,8 @@ public nonisolated enum AgentSessionEvent: Equatable, Sendable {
   case statusChanged(ClaudeStatus)
   case messageReceived(String)
   case messageTakenUp(String, opensTurn: Bool)
+  case messageFromElsewhereReceived(id: String)
+  case messageFromElsewhereTakenUp(id: String, opensTurn: Bool)
   case replyText(AgentReplyText)
   case toolStarted(AgentToolCall)
   case toolEnded(callID: String, succeeded: Bool)

@@ -380,6 +380,10 @@ await session.send(.message("Why does the widget flicker?"))
   hooks have finished. A message that gets no `messageReceived` long after that has not reached the session.
 - **Messages sent mid-turn** either join the running turn, once a tool finishes, or wait for a turn of their own.
   `messageTakenUp` carries each message's text when Claude Code takes it up, and `opensTurn` says which it was.
+- **Messages from elsewhere**: one your app did not send, such as one typed in the Claude app during Remote Control,
+  comes as `messageFromElsewhereReceived(id:)` and `messageFromElsewhereTakenUp(id:opensTurn:)`. Claude Code sends no
+  text for it. The text is in the session's transcript under that id, moments after the message is taken up. An app
+  that joins a kept session hears of the messages the app before it sent in the same way.
 - **Images** ride with a message: `.message("What is this?", images: [AgentImage(mediaType: "image/png", data: png)])`.
   Claude Code shrinks an image that is too large for the model.
 - **Taking a message back**: `takeBackMessage` stops the running turn and, when Claude had not replied yet, cuts
@@ -426,8 +430,8 @@ await session.send(.message("Why does the widget flicker?"))
   or `permissionModeRefused`, carrying the mode asked for, when it does not. When Claude Code takes another
   mode instead, the refusal is followed by `permissionModeChanged` with that mode.
 - **Remote Control**: `turnOnRemoteControl(name:)` puts the session in the Claude phone app and on claude.ai/code,
-  signed in to the same account, while it keeps running here. `remoteControlChanged` answers with `connected(address)`, or
-  `failed(reason:)`. It also says at the start whether the account's organisation allows it: `off` when it does,
+  signed in to the same account, while it keeps running here. `remoteControlChanged` answers with
+  `connected(address)` or `failed(reason:)`. It also says at the start whether the account's organisation allows it: `off` when it does,
   `notAllowed(reason:)` when it does not. Turning it off closes the session in the phone app, and turning it on
   again gives it a new address. It ends with the process, and a resumed session gets its old address back.
 - **Usage**: send `readUsage` and each plan window that has a figure comes back as `usageChanged`, with
@@ -449,8 +453,8 @@ await session.send(.message("Why does the widget flicker?"))
   when the app quits or crashes. It reads its input from a named pipe in the folder and appends its output to a log
   there. Start the same launch again and the session is joined, not restarted: the app first hears where the
   session stands (`started`, the model, effort and permission mode, Remote Control, background work, the status,
-  sub-agents still running, requests still unanswered) and then everything Claude Code wrote after the last line an app read. Ask
-  `findsRunningSession(folder)` before starting to learn whether there is one to join. With no app left, a session
+  sub-agents still running, requests still unanswered) and then everything Claude Code wrote after the last line
+  an app read. Ask `findsRunningSession(folder)` before starting to learn whether there is one to join. With no app left, a session
   ends itself once it is idle: a running turn and any background work finish first, a session waiting for an answer
   waits, and a session that never ran a turn counts as idle. A session that has written nothing yet is given a
   minute, so one still starting up reads the message sent to it. A session sent `.endSession`, or whose `events`
