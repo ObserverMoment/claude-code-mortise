@@ -313,12 +313,16 @@ struct HeadlessTranslatorTests {
     #expect(refusal == [.remoteControlChanged(.notAllowed(reason: "Disabled"))])
   }
 
-  @Test func remoteControlTurnedOnWithNoAddressToReachItHasFailed() throws {
+  @Test(arguments: ["", #","response":{"bridge_session_id":"cse_1"}"#, #","response":{"session_url":""}"#])
+  func remoteControlTurnedOnWithNoAddressToReachItHasFailed(reply: String) throws {
     var translator = HeadlessTranslator()
     let turnOn = try Self.requestID(in: translator.lines(for: .turnOnRemoteControl(name: nil)))
 
-    #expect(
-      translator.events(for: .requestDone(requestID: turnOn)) == [.remoteControlChanged(.failed(reason: ""))])
+    let answer = try #require(
+      ClaudeWireMessage.parse(
+        line: #"{"type":"control_response","response":{"subtype":"success","request_id":"\#(turnOn)"\#(reply)}}"#))
+
+    #expect(translator.events(for: answer) == [.remoteControlChanged(.failed(reason: ""))])
   }
 
   @Test func remoteControlIsAskedForInTheWordsClaudeCodeTakes() {
@@ -839,6 +843,17 @@ struct HeadlessTranslatorTests {
       translator.events(for: .messageStepped(messageID: id, .takenUp))
         == [.messageFromElsewhereTakenUp(id: id, opensTurn: true)])
     #expect(translator.events(for: .messageStepped(messageID: id, .completed)).isEmpty)
+  }
+
+  @Test func aMessageThisAppDidNotSendIsCancelledOnlyWhileItWaits() {
+    var translator = HeadlessTranslator()
+    for id in ["withdrawn", "stopped"] { _ = translator.events(for: .messageStepped(messageID: id, .received)) }
+    _ = translator.events(for: .messageStepped(messageID: "stopped", .takenUp))
+
+    #expect(
+      translator.events(for: .messageStepped(messageID: "withdrawn", .cancelled))
+        == [.messageFromElsewhereCancelled(id: "withdrawn")])
+    #expect(translator.events(for: .messageStepped(messageID: "stopped", .cancelled)).isEmpty)
   }
 
   @Test func onlyTheFirstMessageTakenUpSinceTheLastTurnEndedOpensATurn() {

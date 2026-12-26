@@ -381,9 +381,11 @@ await session.send(.message("Why does the widget flicker?"))
 - **Messages sent mid-turn** either join the running turn, once a tool finishes, or wait for a turn of their own.
   `messageTakenUp` carries each message's text when Claude Code takes it up, and `opensTurn` says which it was.
 - **Messages from elsewhere**: one your app did not send, such as one typed in the Claude app during Remote Control,
-  comes as `messageFromElsewhereReceived(id:)` and `messageFromElsewhereTakenUp(id:opensTurn:)`. Claude Code sends no
-  text for it. The text is in the session's transcript under that id, moments after the message is taken up. An app
-  that joins a kept session hears of the messages the app before it sent in the same way.
+  comes as `messageFromElsewhereReceived(id:)` and `messageFromElsewhereTakenUp(id:opensTurn:)`, or
+  `messageFromElsewhereCancelled(id:)` if it was withdrawn first. Claude Code sends no text for it. The text is in the
+  session's transcript under that id, moments after the message is taken up. An app that joins a kept session hears of
+  the messages the app before it sent in the same way. A prompt the agent scheduled for itself is taken up without
+  having been received.
 - **Images** ride with a message: `.message("What is this?", images: [AgentImage(mediaType: "image/png", data: png)])`.
   Claude Code shrinks an image that is too large for the model.
 - **Taking a message back**: `takeBackMessage` stops the running turn and, when Claude had not replied yet, cuts

@@ -39,6 +39,7 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var idOfMessageRunningItsTurn: String?
   private var idOfMessageBeingTakenBack: String?
   private var textsOfMessagesNotTakenUpByID: [String: String] = [:]
+  private var idsOfMessagesWaitingFromElsewhere: Set<String> = []
   private var isTurnOpen = false
   private var isTurnRefusedForItsSignIn = false
   // A sub-agent's call can end after the turn that started it, so a source waits for its call, not its turn.
@@ -409,6 +410,7 @@ nonisolated extension HeadlessTranslator {
     switch step {
     case .received:
       guard let text = textsOfMessagesNotTakenUpByID[messageID] else {
+        idsOfMessagesWaitingFromElsewhere.insert(messageID)
         return [.messageFromElsewhereReceived(id: messageID)]
       }
 
@@ -419,15 +421,24 @@ nonisolated extension HeadlessTranslator {
       idOfMessageRunningItsTurn = opensTurn ? messageID : nil
 
       guard let text = textsOfMessagesNotTakenUpByID.removeValue(forKey: messageID) else {
+        idsOfMessagesWaitingFromElsewhere.remove(messageID)
         return [.messageFromElsewhereTakenUp(id: messageID, opensTurn: opensTurn)]
       }
 
       return [.messageTakenUp(text, opensTurn: opensTurn)]
-    case .completed, .cancelled:
-      textsOfMessagesNotTakenUpByID[messageID] = nil
-      if idOfMessageRunningItsTurn == messageID { idOfMessageRunningItsTurn = nil }
+    case .completed:
+      forget(messageID)
       return []
+    case .cancelled:
+      forget(messageID)
+      let wasWaitingFromElsewhere = idsOfMessagesWaitingFromElsewhere.remove(messageID) != nil
+      return wasWaitingFromElsewhere ? [.messageFromElsewhereCancelled(id: messageID)] : []
     }
+  }
+
+  private mutating func forget(_ messageID: String) {
+    textsOfMessagesNotTakenUpByID[messageID] = nil
+    if idOfMessageRunningItsTurn == messageID { idOfMessageRunningItsTurn = nil }
   }
 
   private mutating func change(

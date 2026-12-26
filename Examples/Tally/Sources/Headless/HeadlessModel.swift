@@ -188,9 +188,9 @@ final class HeadlessModel {
     case .turnEnded(let outcome): turnEnded(outcome)
     case .subagentStarted(let subagent): subagentStarted(subagent)
     case .subagentEnded(let id): toolEnded(id, succeeded: true)
-    case .messageReceived, .messageTakenUp, .messageFromElsewhereReceived, .messageFromElsewhereTakenUp, .toDoChanged,
-      .backgroundWorkChanged, .conversationCompacted, .conversationStartedAfresh, .permissionModeRefused,
-      .remoteControlChanged:
+    case .messageReceived, .messageTakenUp, .messageFromElsewhereReceived, .messageFromElsewhereTakenUp,
+      .messageFromElsewhereCancelled, .toDoChanged, .backgroundWorkChanged, .conversationCompacted,
+      .conversationStartedAfresh, .permissionModeRefused, .remoteControlChanged:
       return
     case .started, .statusChanged, .modelChanged, .effortChanged, .permissionModeChanged, .renamed, .usageChanged,
       .ended:
@@ -208,10 +208,10 @@ final class HeadlessModel {
     case .renamed(let name): sessionName = name
     case .usageChanged(let limit): usageChanged(limit)
     case .ended(let end): sessionEnded(end)
-    case .messageReceived, .messageTakenUp, .messageFromElsewhereReceived, .messageFromElsewhereTakenUp, .replyText,
-      .toolStarted, .toolEnded, .toDoChanged, .subagentStarted, .subagentEnded, .backgroundWorkChanged,
-      .permissionRequested, .questionAsked, .planProposed, .requestWithdrawn, .turnEnded, .conversationCompacted,
-      .conversationStartedAfresh, .permissionModeRefused, .remoteControlChanged:
+    case .messageReceived, .messageTakenUp, .messageFromElsewhereReceived, .messageFromElsewhereTakenUp,
+      .messageFromElsewhereCancelled, .replyText, .toolStarted, .toolEnded, .toDoChanged, .subagentStarted,
+      .subagentEnded, .backgroundWorkChanged, .permissionRequested, .questionAsked, .planProposed, .requestWithdrawn,
+      .turnEnded, .conversationCompacted, .conversationStartedAfresh, .permissionModeRefused, .remoteControlChanged:
       return
     }
   }

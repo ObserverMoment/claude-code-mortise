@@ -296,7 +296,11 @@ nonisolated extension ClaudeWireMessage {
       return .permissionModeSet(mode, requestID: requestID)
     }
 
-    return reply["model"]?.string.map(ClaudeWireMessage.modelSet)
+    if let model = reply["model"]?.string {
+      return .modelSet(model)
+    }
+
+    return requestID.map(ClaudeWireMessage.requestDone)
   }
 
   private static func sessionStart(in reply: WireJSON) -> AgentSessionStart {
