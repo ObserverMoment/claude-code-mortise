@@ -38,18 +38,10 @@ public final class QuitPrompt {
     case .ask(let question):
       application.activate()
 
-      switch await QuitAlert.answer(to: question) {
-      case .closeSessionsAndQuit:
-        await closeSessions()
-        return true
-      case .keepRunningAndQuit:
-        return true
-      case .quit:
-        if !question.canKeepSessionsRunning { await closeSessions() }
-        return true
-      case .cancel:
-        return false
-      }
+      let answer = await QuitAlert.answer(to: question)
+      if question.closesSessions(after: answer) { await closeSessions() }
+
+      return answer != .cancel
     }
   }
 }

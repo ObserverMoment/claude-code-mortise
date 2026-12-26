@@ -50,6 +50,15 @@ public nonisolated struct QuitQuestion: Equatable, Sendable {
       : [.closeSessionsAndQuit, .cancel]
   }
 
+  public func closesSessions(after answer: Answer) -> Bool {
+    switch answer {
+    case .closeSessionsAndQuit: true
+    // With nothing listed there is only Quit, and a session may have opened while the question showed.
+    case .quit: !canKeepSessionsRunning
+    case .keepRunningAndQuit, .cancel: false
+    }
+  }
+
   public var namedSessions: ArraySlice<OpenSession> {
     let namesFit = openSessions.count <= Self.mostSessionsNamed
     return openSessions.prefix(namesFit ? Self.mostSessionsNamed : Self.mostSessionsNamed - 1)

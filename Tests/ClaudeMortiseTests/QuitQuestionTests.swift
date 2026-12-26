@@ -25,6 +25,20 @@ struct QuitQuestionTests {
     #expect(Self.question(about: 0).answers == [.quit, .cancel])
   }
 
+  @Test(arguments: [true, false])
+  func onlyChoosingToCloseThemClosesTheSessions(canKeepSessionsRunning: Bool) {
+    let question = Self.question(about: 2, canKeepSessionsRunning: canKeepSessionsRunning)
+
+    #expect(question.closesSessions(after: .closeSessionsAndQuit))
+    #expect(!question.closesSessions(after: .keepRunningAndQuit))
+    #expect(!question.closesSessions(after: .cancel))
+  }
+
+  @Test func anAppSetToCloseItsSessionsAlsoClosesOneThatOpenedWhileItAsked() {
+    #expect(Self.question(about: 0, canKeepSessionsRunning: false).closesSessions(after: .quit))
+    #expect(!Self.question(about: 0).closesSessions(after: .quit))
+  }
+
   @Test(arguments: [(8, 8, 0), (9, 7, 2), (20, 7, 13)])
   func aLongListNamesTheFirstSessionsAndCountsTheRest(open: Int, named: Int, unnamed: Int) {
     let question = Self.question(about: open)
