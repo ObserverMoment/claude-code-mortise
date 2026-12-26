@@ -116,7 +116,7 @@ nonisolated extension AgentSessionCommand {
     case .answerPermission(let requestID, _), .answerQuestion(let requestID, _), .answerPlan(let requestID, _):
       requestID
     case .message, .stopTurn, .takeBackMessage, .setModel, .setEffort, .setPermissionMode, .rename, .readUsage,
-      .endSession:
+      .turnOnRemoteControl, .turnOffRemoteControl, .endSession:
       nil
     }
   }

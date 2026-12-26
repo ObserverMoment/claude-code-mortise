@@ -425,6 +425,11 @@ await session.send(.message("Why does the widget flicker?"))
   is answered: `permissionModeChanged` when Claude Code takes the mode, even if the session was already in it,
   or `permissionModeRefused`, carrying the mode asked for, when it does not. When Claude Code takes another
   mode instead, the refusal is followed by `permissionModeChanged` with that mode.
+- **Remote Control**: `turnOnRemoteControl(name:)` puts the session in the Claude phone app and on claude.ai/code,
+  signed in to the same account, while it keeps running here. `remoteControlChanged` answers with `connected(address)`, or
+  `failed(reason:)`. It also says at the start whether the account's organisation allows it: `off` when it does,
+  `notAllowed(reason:)` when it does not. Turning it off closes the session in the phone app, and turning it on
+  again gives it a new address. It ends with the process, and a resumed session gets its old address back.
 - **Usage**: send `readUsage` and each plan window that has a figure comes back as `usageChanged`, with
   `percentUsed` from 0 to 100. The session also reports `usageChanged` by itself, with the window and reset
   time but no figure, so keep the last figure shown. Not every plan has a 5-hour window.

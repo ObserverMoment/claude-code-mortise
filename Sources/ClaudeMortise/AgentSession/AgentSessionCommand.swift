@@ -12,6 +12,8 @@ public nonisolated enum AgentSessionCommand: Equatable, Sendable {
   case setPermissionMode(String)
   case rename(String)
   case readUsage
+  case turnOnRemoteControl(name: String?)
+  case turnOffRemoteControl
   case endSession
 }
 

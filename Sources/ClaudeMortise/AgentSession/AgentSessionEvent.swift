@@ -25,6 +25,7 @@ public nonisolated enum AgentSessionEvent: Equatable, Sendable {
   case conversationCompacted
   case conversationStartedAfresh(id: String)
   case usageChanged(AgentUsageLimit)
+  case remoteControlChanged(AgentRemoteControl)
   case ended(AgentSessionEnd)
 }
 
@@ -220,6 +221,13 @@ public nonisolated struct AgentUsageLimit: Equatable, Sendable {
     self.percentUsed = percentUsed
     self.resetsAt = resetsAt
   }
+}
+
+public nonisolated enum AgentRemoteControl: Equatable, Sendable {
+  case notAllowed(reason: String)
+  case off
+  case connected(URL)
+  case failed(reason: String)
 }
 
 public nonisolated enum AgentSessionEnd: Equatable, Sendable {

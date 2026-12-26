@@ -23,6 +23,14 @@ nonisolated enum ClaudeWireLine {
     ["subtype": "rename_session", "title": .string(title)]
   }
 
+  static func turnOnRemoteControl(name: String?) -> WireJSON {
+    let request: WireJSON = ["subtype": "remote_control", "enabled": true]
+
+    return request.setting(name.map(WireJSON.string), forKey: "name")
+  }
+
+  static let turnOffRemoteControl: WireJSON = ["subtype": "remote_control", "enabled": false]
+
   static func takeBack(messageID: String) -> WireJSON {
     ["subtype": "rewind_conversation", "target_message_uuid": .string(messageID), "if_unanswered": true]
   }

@@ -68,7 +68,7 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   }
 
   case sessionStarted(AgentSessionStart)
-  case settingsApplied(model: String?, effort: String?)
+  case settingsApplied(model: String?, effort: String?, remoteControlRefusal: String? = nil)
   case modelSet(String)
   case ask(Ask)
   case askWithdrawn(requestID: String)
@@ -76,7 +76,10 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   case sessionState(String)
   case permissionMode(String)
   case permissionModeSet(String, requestID: String)
-  case requestRefused(requestID: String)
+  case requestDone(requestID: String)
+  case requestRefused(requestID: String, reason: String?)
+  case remoteControlTurnedOn(URL)
+  case remoteControlFailed(reason: String)
   case title(String)
   case turnOpened(model: String, conversationID: String?)
   case conversationCompacted
@@ -149,8 +152,16 @@ nonisolated extension ClaudeWireMessage {
     case "task_started": subagentStarted(in: json)
     case "task_notification": json["task_id"]?.string.map(ClaudeWireMessage.taskEnded)
     case "background_tasks_changed": backgroundTasksChanged(in: json)
+    case "bridge_state": remoteControlFailure(in: json)
     default: nil
     }
+  }
+
+  // Remote Control's connection is called a bridge on the wire, and its other states only follow one that is on.
+  private static func remoteControlFailure(in json: WireJSON) -> ClaudeWireMessage? {
+    guard json["state"]?.string == "failed" else { return nil }
+
+    return .remoteControlFailed(reason: json["detail"]?.string ?? "")
   }
 
   private static let subagentTaskType = "local_agent"
@@ -254,10 +265,12 @@ nonisolated extension ClaudeWireMessage {
 
     let requestID = response["request_id"]?.string
     if response["subtype"]?.string == "error" {
-      return requestID.map(ClaudeWireMessage.requestRefused)
+      return requestID.map { .requestRefused(requestID: $0, reason: response["error"]?.string) }
     }
 
-    return response["response"].flatMap { controlReply($0, to: requestID) }
+    guard let reply = response["response"] else { return requestID.map(ClaudeWireMessage.requestDone) }
+
+    return controlReply(reply, to: requestID)
   }
 
   private static func controlReply(_ reply: WireJSON, to requestID: String?) -> ClaudeWireMessage? {
@@ -270,7 +283,13 @@ nonisolated extension ClaudeWireMessage {
     }
 
     if let applied = reply["applied"] {
-      return .settingsApplied(model: applied["model"]?.string, effort: applied["effort"]?.string)
+      return .settingsApplied(
+        model: applied["model"]?.string, effort: applied["effort"]?.string,
+        remoteControlRefusal: reply["remote_control_policy_lock_reason"]?.string)
+    }
+
+    if let address = reply["session_url"]?.string.flatMap(URL.init(string:)) {
+      return .remoteControlTurnedOn(address)
     }
 
     if let mode = reply["mode"]?.string, let requestID {

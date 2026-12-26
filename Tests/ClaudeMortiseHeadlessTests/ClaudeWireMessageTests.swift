@@ -148,12 +148,25 @@ struct ClaudeWireMessageTests {
     )
   }
 
-  @Test func aRefusedRequestIsNamedByItsID() {
+  @Test func aRefusedRequestIsNamedByItsIDAndSaysWhy() {
     let line =
       #"{"type":"control_response","response":{"subtype":"error","request_id":"mortise-3","#
       + #""error":"Cannot set permission mode","error_code":"bypass_not_launched"}}"#
 
-    #expect(ClaudeWireMessage.parse(line: line) == .requestRefused(requestID: "mortise-3"))
+    #expect(
+      ClaudeWireMessage.parse(line: line)
+        == .requestRefused(requestID: "mortise-3", reason: "Cannot set permission mode"))
+  }
+
+  @Test func aRequestAnsweredWithNothingToSayIsDone() {
+    let line = #"{"type":"control_response","response":{"subtype":"success","request_id":"mortise-3"}}"#
+
+    #expect(ClaudeWireMessage.parse(line: line) == .requestDone(requestID: "mortise-3"))
+  }
+
+  @Test(arguments: ["ready", "connected"])
+  func aRemoteControlConnectionThatHasNotFailedSaysNothing(state: String) {
+    #expect(ClaudeWireMessage.parse(line: #"{"type":"system","subtype":"bridge_state","state":"\#(state)"}"#) == nil)
   }
 
   @Test func aPermissionModeReplyCarriesTheModeAndTheRequestItAnswers() {
