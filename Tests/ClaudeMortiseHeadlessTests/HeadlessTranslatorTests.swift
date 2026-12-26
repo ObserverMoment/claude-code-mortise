@@ -27,7 +27,7 @@ struct HeadlessTranslatorTests {
     )
   }
 
-  @Test func whereASessionStandsIsItsStartSettingsBackgroundWorkStatusSubagentsAndOpenAsks() {
+  @Test func whereASessionStandsIsItsStartSettingsRemoteControlBackgroundWorkStatusSubagentsAndOpenAsks() {
     var translator = HeadlessTranslator()
     let start = AgentSessionStart(permissionMode: "default")
     let subagent = AgentSubagent(id: "task-1", type: "general-purpose")
@@ -51,7 +51,8 @@ struct HeadlessTranslatorTests {
     #expect(
       translator.standingEvents == [
         .started(start), .modelChanged("claude-haiku-5-5"), .effortChanged("low"), .permissionModeChanged("plan"),
-        .backgroundWorkChanged(isRunning: true), .statusChanged(.needsInput), .subagentStarted(subagent),
+        .remoteControlChanged(.off), .backgroundWorkChanged(isRunning: true), .statusChanged(.needsInput),
+        .subagentStarted(subagent),
       ] + translator.events(for: Self.permissionAsk)
     )
   }
@@ -148,8 +149,8 @@ struct HeadlessTranslatorTests {
     _ = translator.events(for: .sessionStarted(AgentSessionStart(permissionMode: "default")))
     _ = translator.lines(for: .setPermissionMode("bypassPermissions"))
 
-    let refusal = translator.events(for: .requestRefused(requestID: "mortise-1"))
-    let sameRefusalAgain = translator.events(for: .requestRefused(requestID: "mortise-1"))
+    let refusal = translator.events(for: .requestRefused(requestID: "mortise-1", reason: nil))
+    let sameRefusalAgain = translator.events(for: .requestRefused(requestID: "mortise-1", reason: nil))
 
     #expect(refusal == [.permissionModeRefused("bypassPermissions")])
     #expect(sameRefusalAgain.isEmpty)
@@ -161,7 +162,7 @@ struct HeadlessTranslatorTests {
     _ = translator.events(for: .sessionStarted(start))
     _ = translator.lines(for: .setPermissionMode("bypassPermissions"))
 
-    _ = translator.events(for: .requestRefused(requestID: "mortise-1"))
+    _ = translator.events(for: .requestRefused(requestID: "mortise-1", reason: nil))
 
     #expect(translator.standingEvents == [.started(start), .permissionModeChanged("default")])
   }
@@ -172,8 +173,8 @@ struct HeadlessTranslatorTests {
     _ = translator.lines(for: .setPermissionMode("bypassPermissions"))
 
     let refusals =
-      translator.events(for: .requestRefused(requestID: "mortise-1"))
-      + translator.events(for: .requestRefused(requestID: "mortise-2"))
+      translator.events(for: .requestRefused(requestID: "mortise-1", reason: nil))
+      + translator.events(for: .requestRefused(requestID: "mortise-2", reason: nil))
 
     #expect(refusals == [.permissionModeRefused("auto"), .permissionModeRefused("bypassPermissions")])
   }
@@ -184,7 +185,7 @@ struct HeadlessTranslatorTests {
     _ = translator.lines(for: .setPermissionMode("bypassPermissions"))
 
     _ = translator.events(for: .permissionModeSet("plan", requestID: "mortise-1"))
-    let refusal = translator.events(for: .requestRefused(requestID: "mortise-2"))
+    let refusal = translator.events(for: .requestRefused(requestID: "mortise-2", reason: nil))
 
     #expect(refusal == [.permissionModeRefused("bypassPermissions")])
   }
@@ -211,8 +212,8 @@ struct HeadlessTranslatorTests {
     var translator = HeadlessTranslator()
     _ = translator.lines(for: .setModel("claude-haiku-5-5"))
 
-    #expect(translator.events(for: .requestRefused(requestID: "mortise-1")).isEmpty)
-    #expect(translator.events(for: .requestRefused(requestID: "never-sent")).isEmpty)
+    #expect(translator.events(for: .requestRefused(requestID: "mortise-1", reason: nil)).isEmpty)
+    #expect(translator.events(for: .requestRefused(requestID: "never-sent", reason: nil)).isEmpty)
   }
 
   @Test func aPermissionModeAskedForIsAnsweredEvenWhenTheSessionWasInItAlready() {
@@ -231,6 +232,143 @@ struct HeadlessTranslatorTests {
     _ = translator.events(for: .permissionModeSet("plan", requestID: "mortise-1"))
 
     #expect(translator.events(for: .permissionMode("plan")).isEmpty)
+  }
+
+  static let remoteControlAddress = URL(string: "https://claude.ai/code/session_1")!
+
+  static func requestID(in lines: [String]) throws -> String {
+    try #require(lines.first.flatMap(WireJSON.parse)?["request_id"]?.string)
+  }
+
+  @Test func remoteControlIsOffUntilTurnedOnAndOffAgainOnceTurnedOff() throws {
+    var translator = HeadlessTranslator()
+
+    let atStartUp = translator.events(for: .settingsApplied(model: nil, effort: nil))
+    _ = translator.lines(for: .turnOnRemoteControl(name: "Fix the widget"))
+    let turnedOn = translator.events(for: .remoteControlTurnedOn(Self.remoteControlAddress))
+    let turnOff = try Self.requestID(in: translator.lines(for: .turnOffRemoteControl))
+    let turnedOff = translator.events(for: .requestDone(requestID: turnOff))
+
+    #expect(atStartUp == [.remoteControlChanged(.off)])
+    #expect(turnedOn == [.remoteControlChanged(.connected(Self.remoteControlAddress))])
+    #expect(turnedOff == [.remoteControlChanged(.off)])
+  }
+
+  @Test func remoteControlIsFollowedThroughTheLinesClaudeCodeSends() throws {
+    var translator = HeadlessTranslator()
+    let turnOn = try Self.requestID(in: translator.lines(for: .turnOnRemoteControl(name: "Fix the widget")))
+    let turnOff = try Self.requestID(in: translator.lines(for: .turnOffRemoteControl))
+
+    let lines = [
+      #"{"type":"system","subtype":"bridge_state","state":"ready"}"#,
+      #"{"type":"control_response","response":{"subtype":"success","request_id":"\#(turnOn)","response":"#
+        + #"{"session_url":"https://claude.ai/code/session_1","connect_url":"https://claude.ai/code?environment=","#
+        + #""environment_id":"","bridge_epoch":1,"bridge_session_id":"cse_1","keeps_session_on_exit":false}}}"#,
+      #"{"type":"system","subtype":"bridge_state","state":"connected","bridge_epoch":1}"#,
+      #"{"type":"control_response","response":{"subtype":"success","request_id":"\#(turnOff)"}}"#,
+    ]
+    let events = lines.compactMap(ClaudeWireMessage.parse).flatMap { translator.events(for: $0) }
+
+    #expect(
+      events == [.remoteControlChanged(.connected(Self.remoteControlAddress)), .remoteControlChanged(.off)])
+  }
+
+  @Test func anotherSettingsReadLeavesRemoteControlOn() {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: .remoteControlTurnedOn(Self.remoteControlAddress))
+
+    #expect(translator.events(for: .settingsApplied(model: nil, effort: nil)).isEmpty)
+    #expect(translator.standingEvents == [.remoteControlChanged(.connected(Self.remoteControlAddress))])
+  }
+
+  @Test func remoteControlTheOrganisationForbidsIsReportedOnceAndAgainWhenItIsAllowed() {
+    var translator = HeadlessTranslator()
+    let forbidden = ClaudeWireMessage.settingsApplied(
+      model: nil, effort: nil, reasonRemoteControlIsNotAllowed: "Disabled")
+
+    #expect(translator.events(for: forbidden) == [.remoteControlChanged(.notAllowed(reason: "Disabled"))])
+    #expect(translator.events(for: forbidden).isEmpty)
+    #expect(
+      translator.events(for: .settingsApplied(model: nil, effort: nil)) == [.remoteControlChanged(.off)])
+  }
+
+  @Test func everyAttemptToTurnRemoteControlOnThatIsRefusedSaysWhy() throws {
+    var translator = HeadlessTranslator()
+
+    for _ in 1...2 {
+      let requestID = try Self.requestID(in: translator.lines(for: .turnOnRemoteControl(name: nil)))
+      let refusal = translator.events(for: .requestRefused(requestID: requestID, reason: "Not signed in"))
+
+      #expect(refusal == [.remoteControlChanged(.failed(reason: "Not signed in"))])
+    }
+  }
+
+  @Test func anAccountThatIsNotAllowedRemoteControlStaysSoWhenItIsRefusedIt() throws {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: .settingsApplied(model: nil, effort: nil, reasonRemoteControlIsNotAllowed: "Disabled"))
+    let turnOn = try Self.requestID(in: translator.lines(for: .turnOnRemoteControl(name: nil)))
+
+    let refusal = translator.events(for: .requestRefused(requestID: turnOn, reason: "Refused"))
+
+    #expect(refusal == [.remoteControlChanged(.notAllowed(reason: "Disabled"))])
+  }
+
+  @Test(arguments: ["", #","response":{"bridge_session_id":"cse_1"}"#, #","response":{"session_url":""}"#])
+  func remoteControlTurnedOnWithNoAddressToReachItHasFailed(reply: String) throws {
+    var translator = HeadlessTranslator()
+    let turnOn = try Self.requestID(in: translator.lines(for: .turnOnRemoteControl(name: nil)))
+
+    let answer = try #require(
+      ClaudeWireMessage.parse(
+        line: #"{"type":"control_response","response":{"subtype":"success","request_id":"\#(turnOn)"\#(reply)}}"#))
+
+    #expect(translator.events(for: answer) == [.remoteControlChanged(.failed(reason: ""))])
+  }
+
+  @Test func remoteControlIsAskedForInTheWordsClaudeCodeTakes() {
+    var translator = HeadlessTranslator()
+
+    let commands: [AgentSessionCommand] = [
+      .turnOnRemoteControl(name: "Fix the widget"), .turnOnRemoteControl(name: nil), .turnOffRemoteControl,
+    ]
+    let requests = commands.flatMap { translator.lines(for: $0) }.map(Self.request)
+
+    #expect(
+      requests == [
+        ["subtype": "remote_control", "enabled": true, "name": "Fix the widget"],
+        ["subtype": "remote_control", "enabled": true],
+        ["subtype": "remote_control", "enabled": false],
+      ])
+  }
+
+  @Test func remoteControlThatCouldNotBeTurnedOffIsStillOn() throws {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: .remoteControlTurnedOn(Self.remoteControlAddress))
+    let turnOff = try Self.requestID(in: translator.lines(for: .turnOffRemoteControl))
+
+    let refusal = translator.events(for: .requestRefused(requestID: turnOff, reason: "Busy"))
+
+    #expect(refusal == [.remoteControlChanged(.connected(Self.remoteControlAddress))])
+  }
+
+  @Test func anAppThatJoinsAKeptSessionKnowsRemoteControlWasTurnedOffBeforeItCame() throws {
+    var appThatLeft = HeadlessTranslator()
+    let turnOff = try Self.requestID(in: appThatLeft.lines(for: .turnOffRemoteControl))
+    var appThatJoined = HeadlessTranslator()
+
+    _ = appThatJoined.events(for: .remoteControlTurnedOn(Self.remoteControlAddress))
+    _ = appThatJoined.events(for: .requestDone(requestID: turnOff))
+
+    #expect(appThatJoined.standingEvents == [.remoteControlChanged(.off)])
+  }
+
+  @Test func aConnectionThatFailsLaterIsReportedWithItsReason() {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: .remoteControlTurnedOn(Self.remoteControlAddress))
+
+    let lost = translator.events(for: .remoteControlFailed(reason: "Signed out"))
+
+    #expect(lost == [.remoteControlChanged(.failed(reason: "Signed out"))])
   }
 
   @Test func requestsAreNumberedInTheOrderTheyAreSent() {
@@ -695,11 +833,27 @@ struct HeadlessTranslatorTests {
     #expect(takenUp == [.messageTakenUp("Fix the tests", opensTurn: true)])
   }
 
-  @Test func aMessageThisAppDidNotSendIsNotReported() {
+  @Test func aMessageThisAppDidNotSendIsNamedByItsID() {
     var translator = HeadlessTranslator()
+    let id = "sent-from-the-claude-app"
 
-    #expect(translator.events(for: .messageStepped(messageID: "sent-by-another-app", .received)).isEmpty)
-    #expect(translator.events(for: .messageStepped(messageID: "sent-by-another-app", .takenUp)).isEmpty)
+    #expect(
+      translator.events(for: .messageStepped(messageID: id, .received)) == [.messageFromElsewhereReceived(id: id)])
+    #expect(
+      translator.events(for: .messageStepped(messageID: id, .takenUp))
+        == [.messageFromElsewhereTakenUp(id: id, opensTurn: true)])
+    #expect(translator.events(for: .messageStepped(messageID: id, .completed)).isEmpty)
+  }
+
+  @Test func aMessageThisAppDidNotSendIsCancelledOnlyWhileItWaits() {
+    var translator = HeadlessTranslator()
+    for id in ["withdrawn", "stopped"] { _ = translator.events(for: .messageStepped(messageID: id, .received)) }
+    _ = translator.events(for: .messageStepped(messageID: "stopped", .takenUp))
+
+    #expect(
+      translator.events(for: .messageStepped(messageID: "withdrawn", .cancelled))
+        == [.messageFromElsewhereCancelled(id: "withdrawn")])
+    #expect(translator.events(for: .messageStepped(messageID: "stopped", .cancelled)).isEmpty)
   }
 
   @Test func onlyTheFirstMessageTakenUpSinceTheLastTurnEndedOpensATurn() {

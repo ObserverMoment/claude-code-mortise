@@ -98,7 +98,7 @@ extension [AgentSessionEvent] {
   var afterStartUp: [AgentSessionEvent] {
     filter { event in
       switch event {
-      case .started, .modelChanged, .effortChanged: false
+      case .started, .modelChanged, .effortChanged, .remoteControlChanged(.off): false
       default: true
       }
     }

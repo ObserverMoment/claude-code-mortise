@@ -19,6 +19,18 @@ nonisolated struct HeadlessTranslator: Sendable {
     }
   }
 
+  // An app that joins a kept session sees only the answer to a request, so the request's id says what it asked.
+  private enum RemoteControlRequest: String, CaseIterable {
+    case turnOn = "mortise-remote-control-on-"
+    case turnOff = "mortise-remote-control-off-"
+
+    init?(withID requestID: String) {
+      guard let request = Self.allCases.first(where: { requestID.hasPrefix($0.rawValue) }) else { return nil }
+
+      self = request
+    }
+  }
+
   private let replyTool: AgentReplyTool?
   private let questionToolName: String?
   private let toolsReportedWithTheirInput: Set<String>
@@ -27,6 +39,7 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var idOfMessageRunningItsTurn: String?
   private var idOfMessageBeingTakenBack: String?
   private var textsOfMessagesNotTakenUpByID: [String: String] = [:]
+  private var idsOfMessagesWaitingFromElsewhere: Set<String> = []
   private var isTurnOpen = false
   private var isTurnRefusedForItsSignIn = false
   // A sub-agent's call can end after the turn that started it, so a source waits for its call, not its turn.
@@ -45,6 +58,7 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var permissionMode: String?
   private var permissionModesAskedForByRequestID: [String: String] = [:]
   private var isWaitingForTheIDOfTheConversationAClearStarted = false
+  private var remoteControl: AgentRemoteControl?
 
   static let newMessageID: @Sendable () -> String = { UUID().uuidString.lowercased() }
 
@@ -90,6 +104,10 @@ nonisolated extension HeadlessTranslator {
       [controlRequest(ClaudeWireLine.rename(title))]
     case .readUsage:
       [controlRequest(ClaudeWireLine.readUsage)]
+    case .turnOnRemoteControl(let name):
+      [remoteControlRequest(.turnOn, ClaudeWireLine.turnOnRemoteControl(name: name))]
+    case .turnOffRemoteControl:
+      [remoteControlRequest(.turnOff, ClaudeWireLine.turnOffRemoteControl)]
     case .endSession:
       []
     }
@@ -134,14 +152,18 @@ nonisolated extension HeadlessTranslator {
     return ClaudeWireLine.request(id: requestID, ClaudeWireLine.setPermissionMode(mode))
   }
 
+  private mutating func remoteControlRequest(_ kind: RemoteControlRequest, _ request: WireJSON) -> String {
+    ClaudeWireLine.request(id: nextControlRequestID(startingWith: kind.rawValue), request)
+  }
+
   private mutating func controlRequest(_ request: WireJSON) -> String {
     ClaudeWireLine.request(id: nextControlRequestID(), request)
   }
 
-  private mutating func nextControlRequestID() -> String {
+  private mutating func nextControlRequestID(startingWith prefix: String = "mortise-") -> String {
     sentControlRequestCount += 1
 
-    return "mortise-\(sentControlRequestCount)"
+    return "\(prefix)\(sentControlRequestCount)"
   }
 
   private mutating func answerLines(
@@ -208,8 +230,9 @@ nonisolated extension HeadlessTranslator {
 nonisolated extension HeadlessTranslator {
   mutating func events(for message: ClaudeWireMessage) -> [AgentSessionEvent] {
     switch message {
-    case .sessionStarted, .settingsApplied, .modelSet, .permissionMode, .permissionModeSet, .requestRefused,
-      .turnOpened, .conversationCompacted, .conversationCleared:
+    case .sessionStarted, .settingsApplied, .modelSet, .permissionMode, .permissionModeSet, .requestDone,
+      .requestRefused, .remoteControlTurnedOn, .remoteControlFailed, .turnOpened, .conversationCompacted,
+      .conversationCleared:
       return eventsAboutTheSessionAsAWhole(for: message)
     case .ask(let ask):
       openAsksByRequestID[ask.requestID] = ask
@@ -274,11 +297,12 @@ nonisolated extension HeadlessTranslator {
       self.start = start
       permissionMode = start.permissionMode
       return [.started(start)]
-    case .settingsApplied(let appliedModel, let effort):
+    case .settingsApplied(let appliedModel, let effort, let reasonRemoteControlIsNotAllowed):
       let startingModel = model == nil ? appliedModel : nil
 
       return change(\.model, to: startingModel, event: AgentSessionEvent.modelChanged)
         + change(\.effort, to: effort, event: AgentSessionEvent.effortChanged)
+        + eventsAllowingRemoteControl(unless: reasonRemoteControlIsNotAllowed)
     case .modelSet(let model):
       return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
     case .turnOpened(let model, let conversationID):
@@ -289,8 +313,15 @@ nonisolated extension HeadlessTranslator {
       return change(\.permissionMode, to: mode, event: AgentSessionEvent.permissionModeChanged)
     case .permissionModeSet(let mode, let requestID):
       return eventsAnswering(permissionModeRequest: requestID, withTheModeNowSet: mode)
-    case .requestRefused(let requestID):
+    case .requestDone(let requestID):
+      return eventsAnsweringWithNothingMore(remoteControlRequest: requestID)
+    case .requestRefused(let requestID, let reason):
       return eventsRefusing(permissionModeRequest: requestID)
+        + eventsRefusing(remoteControlRequest: requestID, for: reason)
+    case .remoteControlTurnedOn(let address):
+      return remoteControlBecame(.connected(address))
+    case .remoteControlFailed(let reason):
+      return remoteControlFailed(for: reason)
     case .conversationCompacted:
       return [.conversationCompacted]
     case .conversationCleared:
@@ -320,6 +351,51 @@ nonisolated extension HeadlessTranslator {
     return [.permissionModeRefused(modeAskedFor)]
   }
 
+  private mutating func eventsAnsweringWithNothingMore(
+    remoteControlRequest requestID: String
+  ) -> [AgentSessionEvent] {
+    switch RemoteControlRequest(withID: requestID) {
+    case .turnOn: remoteControlFailed(for: nil)
+    case .turnOff: remoteControlBecame(.off)
+    case nil: []
+    }
+  }
+
+  private mutating func eventsRefusing(
+    remoteControlRequest requestID: String, for reason: String?
+  ) -> [AgentSessionEvent] {
+    switch RemoteControlRequest(withID: requestID) {
+    case .turnOn: remoteControlFailed(for: reason)
+    case .turnOff: remoteControl.map { [.remoteControlChanged($0)] } ?? []
+    case nil: []
+    }
+  }
+
+  // Every read of the settings carries the reason while there is one, and nothing at all once there is none.
+  private mutating func eventsAllowingRemoteControl(unless reason: String?) -> [AgentSessionEvent] {
+    if let reason {
+      return remoteControl == .notAllowed(reason: reason) ? [] : remoteControlBecame(.notAllowed(reason: reason))
+    }
+
+    switch remoteControl {
+    case nil, .notAllowed: return remoteControlBecame(.off)
+    case .off, .connected, .failed: return []
+    }
+  }
+
+  // An account that is not allowed Remote Control is refused it too, and must not read as one that may try again.
+  private mutating func remoteControlFailed(for reason: String?) -> [AgentSessionEvent] {
+    if case .notAllowed = remoteControl { return remoteControl.map { [.remoteControlChanged($0)] } ?? [] }
+
+    return remoteControlBecame(.failed(reason: reason ?? ""))
+  }
+
+  private mutating func remoteControlBecame(_ state: AgentRemoteControl) -> [AgentSessionEvent] {
+    remoteControl = state
+
+    return [.remoteControlChanged(state)]
+  }
+
   // Claude Code names the conversation a clear starts only on the turn it opens next, never on the clear itself.
   private mutating func eventIfAClearStartedTheConversation(under id: String?) -> [AgentSessionEvent] {
     guard isWaitingForTheIDOfTheConversationAClearStarted, let id else { return [] }
@@ -333,18 +409,36 @@ nonisolated extension HeadlessTranslator {
   private mutating func follow(_ step: ClaudeWireMessage.MessageStep, of messageID: String) -> [AgentSessionEvent] {
     switch step {
     case .received:
-      return textsOfMessagesNotTakenUpByID[messageID].map { [.messageReceived($0)] } ?? []
+      guard let text = textsOfMessagesNotTakenUpByID[messageID] else {
+        idsOfMessagesWaitingFromElsewhere.insert(messageID)
+        return [.messageFromElsewhereReceived(id: messageID)]
+      }
+
+      return [.messageReceived(text)]
     case .takenUp:
-      let text = textsOfMessagesNotTakenUpByID.removeValue(forKey: messageID)
       let opensTurn = !isTurnOpen
       isTurnOpen = true
       idOfMessageRunningItsTurn = opensTurn ? messageID : nil
-      return text.map { [.messageTakenUp($0, opensTurn: opensTurn)] } ?? []
-    case .completed, .cancelled:
-      textsOfMessagesNotTakenUpByID[messageID] = nil
-      if idOfMessageRunningItsTurn == messageID { idOfMessageRunningItsTurn = nil }
+
+      guard let text = textsOfMessagesNotTakenUpByID.removeValue(forKey: messageID) else {
+        idsOfMessagesWaitingFromElsewhere.remove(messageID)
+        return [.messageFromElsewhereTakenUp(id: messageID, opensTurn: opensTurn)]
+      }
+
+      return [.messageTakenUp(text, opensTurn: opensTurn)]
+    case .completed:
+      forget(messageID)
       return []
+    case .cancelled:
+      forget(messageID)
+      let wasWaitingFromElsewhere = idsOfMessagesWaitingFromElsewhere.remove(messageID) != nil
+      return wasWaitingFromElsewhere ? [.messageFromElsewhereCancelled(id: messageID)] : []
     }
+  }
+
+  private mutating func forget(_ messageID: String) {
+    textsOfMessagesNotTakenUpByID[messageID] = nil
+    if idOfMessageRunningItsTurn == messageID { idOfMessageRunningItsTurn = nil }
   }
 
   private mutating func change(
@@ -480,6 +574,7 @@ nonisolated extension HeadlessTranslator {
     let sessionFacts: [AgentSessionEvent] = [
       start.map(AgentSessionEvent.started), model.map(AgentSessionEvent.modelChanged),
       effort.map(AgentSessionEvent.effortChanged), permissionMode.map(AgentSessionEvent.permissionModeChanged),
+      remoteControl.map(AgentSessionEvent.remoteControlChanged),
       isBackgroundWorkRunning ? .backgroundWorkChanged(isRunning: true) : nil,
       status.map(AgentSessionEvent.statusChanged),
     ].compactMap(\.self)

@@ -5,6 +5,9 @@ public nonisolated enum AgentSessionEvent: Equatable, Sendable {
   case statusChanged(ClaudeStatus)
   case messageReceived(String)
   case messageTakenUp(String, opensTurn: Bool)
+  case messageFromElsewhereReceived(id: String)
+  case messageFromElsewhereTakenUp(id: String, opensTurn: Bool)
+  case messageFromElsewhereCancelled(id: String)
   case replyText(AgentReplyText)
   case toolStarted(AgentToolCall)
   case toolEnded(callID: String, succeeded: Bool)
@@ -25,6 +28,7 @@ public nonisolated enum AgentSessionEvent: Equatable, Sendable {
   case conversationCompacted
   case conversationStartedAfresh(id: String)
   case usageChanged(AgentUsageLimit)
+  case remoteControlChanged(AgentRemoteControl)
   case ended(AgentSessionEnd)
 }
 
@@ -220,6 +224,13 @@ public nonisolated struct AgentUsageLimit: Equatable, Sendable {
     self.percentUsed = percentUsed
     self.resetsAt = resetsAt
   }
+}
+
+public nonisolated enum AgentRemoteControl: Equatable, Sendable {
+  case notAllowed(reason: String)
+  case off
+  case connected(URL)
+  case failed(reason: String)
 }
 
 public nonisolated enum AgentSessionEnd: Equatable, Sendable {

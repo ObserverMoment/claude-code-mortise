@@ -25,7 +25,7 @@ struct HeadlessRecordingTests {
   ]
   static let plan = "# Plan\n\n1. Do the thing\n2. Check it\n"
 
-  @Test func startUpReportsTheSessionThenItsModelAndEffort() throws {
+  @Test func startUpReportsTheSessionThenItsModelEffortAndRemoteControl() throws {
     let events = try Recording(named: "text").eventsWhenTheEngineSends([.message("SCENARIO:text go")])
 
     guard case .started(let start) = events.first else {
@@ -53,7 +53,10 @@ struct HeadlessRecordingTests {
           argumentHint: "<optional custom summarization instructions>"
         )
     )
-    #expect(events.dropFirst().prefix(2) == [.modelChanged("claude-opus-5-5"), .effortChanged("medium")])
+    #expect(
+      events.dropFirst().prefix(3) == [
+        .modelChanged("claude-opus-5-5"), .effortChanged("medium"), .remoteControlChanged(.off),
+      ])
   }
 
   @Test func aReplyGrowsAsItStreamsThenCompletesUnderTheSameID() throws {
@@ -439,6 +442,7 @@ struct HeadlessRecordingTests {
       events.withoutTextStillStreaming == [
         .modelChanged("claude-opus-5-5"),
         .effortChanged("medium"),
+        .remoteControlChanged(.off),
         .effortChanged("low"),
         .permissionModeChanged("plan"),
         .renamed("Fix the widget"),
