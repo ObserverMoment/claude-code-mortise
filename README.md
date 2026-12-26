@@ -121,7 +121,7 @@ run (macOS caps a socket path at 104 bytes), tabs fall back to a plain shell wit
 
 ## Adopting it in an app
 
-The example in `Examples/Tally` does every step below in a few small files.
+The example in `Examples/Tally` does every step below, except the quit prompt, in a few small files.
 
 ### 1. Add the package
 
@@ -348,9 +348,10 @@ func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.Termin
 ```
 
 It lists each `OpenSession` with Claude's status and offers to close them all, keep them running or cancel. With
-nothing open the app just quits. List what zmx still runs (`ZmxClient.live.listSessionsWithClients()`), not only the
-terminals on screen: a session kept from an earlier launch counts before its terminal is shown. `TerminalSession`
-answers both with `sessionThatOutlivesTheApp` and `end()`. For a setting that never asks or always closes, return
+nothing open the app just quits. List what zmx still runs (`ZmxClient.live.runningSessionIDs()`), not only the
+terminals on screen: a session kept from an earlier launch counts before its terminal is shown. It is nil when zmx
+could not answer, so fall back to the terminals the app shows. `TerminalSession` answers both with
+`sessionsThatOutliveTheApp` and `end()`. For a setting that never asks or always closes, return
 `.quit(closingSessions:)` or a `QuitQuestion` of your own.
 
 It never asks while macOS logs out, restarts or shuts down, or when a script quits the app with `saving no`. Quit the

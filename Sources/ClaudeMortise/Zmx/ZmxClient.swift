@@ -192,6 +192,16 @@ extension ZmxClient {
   )
 }
 
+nonisolated extension ZmxClient {
+  // A row zmx could not read has no client count, and its daemon may already be gone.
+  public func runningSessionIDs() async -> Set<String>? {
+    guard executableURL() != nil else { return [] }
+    guard let listing = await listSessionsWithClients() else { return nil }
+
+    return Set(listing.filter { $0.clients != nil }.map(\.name))
+  }
+}
+
 nonisolated extension ZmxClient: DependencyKey {
   public nonisolated static let liveValue: ZmxClient = .live
   public nonisolated static let testValue: ZmxClient = .noop

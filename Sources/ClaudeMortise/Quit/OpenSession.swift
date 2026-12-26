@@ -7,13 +7,3 @@ public nonisolated struct OpenSession: Equatable, Sendable {
     self.status = status
   }
 }
-
-nonisolated extension ClaudeStatus {
-  public var label: String {
-    switch self {
-    case .busy: "Working"
-    case .needsInput: "Needs input"
-    case .idle: "Idle"
-    }
-  }
-}

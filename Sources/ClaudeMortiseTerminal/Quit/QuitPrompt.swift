@@ -42,7 +42,10 @@ public final class QuitPrompt {
       case .closeSessionsAndQuit:
         await closeSessions()
         return true
-      case .keepRunningAndQuit, .quit:
+      case .keepRunningAndQuit:
+        return true
+      case .quit:
+        if !question.canKeepSessionsRunning { await closeSessions() }
         return true
       case .cancel:
         return false
@@ -73,11 +76,11 @@ private enum QuitAlert {
     }
 
     for answer in question.answers {
-      let button = alert.addButton(withTitle: answer.label)
-      if answer == .cancel { button.keyEquivalent = "\u{1B}" }
+      alert.addButton(withTitle: answer.label)
     }
 
-    let position = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+    let response = alert.runModal()
+    let position = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     return question.answers.indices.contains(position) ? question.answers[position] : .cancel
   }
 }
@@ -113,5 +116,15 @@ private struct OpenSessionList: View {
     }
     .font(.body)
     .frame(width: Self.widthOfAnAlertsText)
+  }
+}
+
+extension ClaudeStatus {
+  fileprivate var label: String {
+    switch self {
+    case .busy: "Working"
+    case .needsInput: "Needs input"
+    case .idle: "Idle"
+    }
   }
 }

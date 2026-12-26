@@ -37,6 +37,36 @@ struct ZmxSessionIDTests {
   }
 }
 
+struct ZmxRunningSessionsTests {
+  private static func client(
+    listing: [ZmxSessionListParser.Entry]?, executable: URL? = URL(filePath: "/zmx")
+  ) -> ZmxClient {
+    ZmxClient(
+      executableURL: { executable },
+      isBundled: { true },
+      killSession: { _ in },
+      listSessionsWithClients: { listing })
+  }
+
+  @Test func sessionsZmxCouldReadAreRunningWithOrWithoutATerminalAttached() async {
+    let client = Self.client(listing: [
+      ZmxSessionListParser.Entry(name: "attached", clients: 1),
+      ZmxSessionListParser.Entry(name: "detached", clients: 0),
+      ZmxSessionListParser.Entry(name: "unreadable", clients: nil),
+    ])
+
+    #expect(await client.runningSessionIDs() == ["attached", "detached"])
+  }
+
+  @Test func aZmxThatDoesNotAnswerIsNotTakenForNoSessions() async {
+    #expect(await Self.client(listing: nil).runningSessionIDs() == nil)
+  }
+
+  @Test func withoutZmxNoSessionOutlivesTheApp() async {
+    #expect(await Self.client(listing: nil, executable: nil).runningSessionIDs() == [])
+  }
+}
+
 @MainActor
 struct ZmxAttachTests {
   @Test func buildCommandWithoutUserCommandUsesAttachOnly() {

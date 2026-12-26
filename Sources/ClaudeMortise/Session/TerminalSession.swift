@@ -86,13 +86,13 @@ public final class TerminalSession {
 
   public var canStartClaude: Bool { surface != nil && claudeStatus == nil }
 
-  public var sessionThatOutlivesTheApp: OpenSession? {
+  public var sessionsThatOutliveTheApp: [OpenSession] {
     guard let savedSurfaceID, services.zmxSessionIsRunning(ZmxSessionID.make(surfaceID: savedSurfaceID)) else {
-      return nil
+      return []
     }
 
     let shownTitle = title.flatMap { $0.isEmpty ? nil : $0 }
-    return OpenSession(name: shownTitle ?? Self.nameOfAnUntitledTerminal, status: claudeStatus)
+    return [OpenSession(name: shownTitle ?? Self.nameOfAnUntitledTerminal, status: claudeStatus)]
   }
 
   public func open(in folder: URL?) {
