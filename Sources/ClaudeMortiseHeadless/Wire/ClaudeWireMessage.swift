@@ -36,11 +36,16 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
     case toolUse(id: String, name: String, input: WireJSON)
   }
 
+  enum APIError: Equatable, Sendable {
+    case signInRefused
+    case other
+  }
+
   struct Assistant: Equatable, Sendable {
     var messageID: String
     var blocks: [ContentBlock]
     var subagentID: String?
-    var isAPIError: Bool
+    var apiError: APIError?
   }
 
   struct ToolResult: Equatable, Sendable {
@@ -184,9 +189,17 @@ nonisolated extension ClaudeWireMessage {
         messageID: messageID,
         blocks: (message["content"]?.array ?? []).compactMap(contentBlock),
         subagentID: json["agent_id"]?.string,
-        isAPIError: json["is_api_error_message"]?.bool == true
+        apiError: apiError(in: json)
       )
     )
+  }
+
+  private static let signInRefusal = "authentication_failed"
+
+  private static func apiError(in json: WireJSON) -> APIError? {
+    guard json["is_api_error_message"]?.bool == true else { return nil }
+
+    return json["error"]?.string == signInRefusal ? .signInRefused : .other
   }
 
   private static func contentBlock(_ block: WireJSON) -> ContentBlock? {

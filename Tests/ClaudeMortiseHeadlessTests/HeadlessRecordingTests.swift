@@ -396,6 +396,20 @@ struct HeadlessRecordingTests {
     )
   }
 
+  @Test(arguments: [
+    ("signed-out", "Not logged in · Please run /login"),
+    (
+      "sign-in-refused",
+      "Failed to authenticate. API Error: 401 OAuth token has expired. "
+        + "Please obtain a new token or refresh your existing token."
+    ),
+  ])
+  func aTurnClaudeWasNotSignedInForSaysSo(recording: String, message: String) throws {
+    let events = try Recording(named: recording).eventsWhenTheEngineSends([.message("Hello")])
+
+    #expect(events.filter(\.isTurnEnd) == [.turnEnded(.signInRefused(message: message))])
+  }
+
   @Test func aRefusedPermissionModeIsReportedAndEveryOtherOneAskedForIsAnswered() throws {
     let events = try Recording(named: "permission-refused").eventsWhenTheEngineSends([
       .setPermissionMode("bypassPermissions"),

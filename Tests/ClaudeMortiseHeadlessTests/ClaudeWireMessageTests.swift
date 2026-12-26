@@ -193,7 +193,7 @@ struct ClaudeWireMessageTests {
     #expect(
       ClaudeWireMessage.parse(line: line)
         == .assistant(
-          ClaudeWireMessage.Assistant(messageID: "msg_1", blocks: [.text(text)], subagentID: nil, isAPIError: false)
+          ClaudeWireMessage.Assistant(messageID: "msg_1", blocks: [.text(text)], subagentID: nil)
         )
     )
   }
