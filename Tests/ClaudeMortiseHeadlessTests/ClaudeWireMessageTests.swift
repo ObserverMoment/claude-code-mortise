@@ -169,6 +169,33 @@ struct ClaudeWireMessageTests {
     #expect(ClaudeWireMessage.parse(line: #"{"type":"system","subtype":"bridge_state","state":"\#(state)"}"#) == nil)
   }
 
+  @Test func aRemoteControlConnectionThatFailedSaysWhy() {
+    let line =
+      #"{"type":"system","subtype":"bridge_state","state":"failed","detail":"Not signed in","#
+      + #""failure_kind":"terminal"}"#
+
+    #expect(ClaudeWireMessage.parse(line: line) == .remoteControlFailed(reason: "Not signed in"))
+  }
+
+  @Test func remoteControlTurnedOnCarriesItsAddress() throws {
+    let address = try #require(URL(string: "https://claude.ai/code/session_1"))
+    let line =
+      #"{"type":"control_response","response":{"subtype":"success","request_id":"mortise-remote-control-on-3","#
+      + #""response":{"session_url":"https://claude.ai/code/session_1","keeps_session_on_exit":false}}}"#
+
+    #expect(ClaudeWireMessage.parse(line: line) == .remoteControlTurnedOn(address))
+  }
+
+  @Test func theSettingsOfAnAccountThatIsNotAllowedRemoteControlSayWhy() {
+    let line =
+      #"{"type":"control_response","response":{"subtype":"success","request_id":"mortise-2","#
+      + #""response":{"applied":{"model":"opus"},"remote_control_policy_lock_reason":"Disabled"}}}"#
+
+    #expect(
+      ClaudeWireMessage.parse(line: line)
+        == .settingsApplied(model: "opus", effort: nil, reasonRemoteControlIsNotAllowed: "Disabled"))
+  }
+
   @Test func aPermissionModeReplyCarriesTheModeAndTheRequestItAnswers() {
     let line =
       #"{"type":"control_response","response":{"subtype":"success","request_id":"mortise-4","#

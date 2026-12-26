@@ -264,7 +264,8 @@ struct HeadlessTranslatorTests {
 
   @Test func remoteControlTheOrganisationForbidsIsReportedOnceAndAgainWhenItIsAllowed() {
     var translator = HeadlessTranslator()
-    let forbidden = ClaudeWireMessage.settingsApplied(model: nil, effort: nil, remoteControlRefusal: "Disabled")
+    let forbidden = ClaudeWireMessage.settingsApplied(
+      model: nil, effort: nil, reasonRemoteControlIsNotAllowed: "Disabled")
 
     #expect(translator.events(for: forbidden) == [.remoteControlChanged(.notAllowed(reason: "Disabled"))])
     #expect(translator.events(for: forbidden).isEmpty)
@@ -281,6 +282,40 @@ struct HeadlessTranslatorTests {
 
       #expect(refusal == [.remoteControlChanged(.failed(reason: "Not signed in"))])
     }
+  }
+
+  @Test func anAccountThatIsNotAllowedRemoteControlStaysSoWhenItIsRefusedIt() throws {
+    var translator = HeadlessTranslator()
+    _ = translator.events(for: .settingsApplied(model: nil, effort: nil, reasonRemoteControlIsNotAllowed: "Disabled"))
+    let turnOn = try Self.requestID(in: translator.lines(for: .turnOnRemoteControl(name: nil)))
+
+    let refusal = translator.events(for: .requestRefused(requestID: turnOn, reason: "Refused"))
+
+    #expect(refusal == [.remoteControlChanged(.notAllowed(reason: "Disabled"))])
+  }
+
+  @Test func remoteControlTurnedOnWithNoAddressToReachItHasFailed() throws {
+    var translator = HeadlessTranslator()
+    let turnOn = try Self.requestID(in: translator.lines(for: .turnOnRemoteControl(name: nil)))
+
+    #expect(
+      translator.events(for: .requestDone(requestID: turnOn)) == [.remoteControlChanged(.failed(reason: ""))])
+  }
+
+  @Test func remoteControlIsAskedForInTheWordsClaudeCodeTakes() {
+    var translator = HeadlessTranslator()
+
+    let commands: [AgentSessionCommand] = [
+      .turnOnRemoteControl(name: "Fix the widget"), .turnOnRemoteControl(name: nil), .turnOffRemoteControl,
+    ]
+    let requests = commands.flatMap { translator.lines(for: $0) }.map(Self.request)
+
+    #expect(
+      requests == [
+        ["subtype": "remote_control", "enabled": true, "name": "Fix the widget"],
+        ["subtype": "remote_control", "enabled": true],
+        ["subtype": "remote_control", "enabled": false],
+      ])
   }
 
   @Test func remoteControlThatCouldNotBeTurnedOffIsStillOn() throws {
@@ -304,7 +339,7 @@ struct HeadlessTranslatorTests {
     #expect(appThatJoined.standingEvents == [.remoteControlChanged(.off)])
   }
 
-  @Test func aConnectionThatFailsLaterTurnsRemoteControlOff() {
+  @Test func aConnectionThatFailsLaterIsReportedWithItsReason() {
     var translator = HeadlessTranslator()
     _ = translator.events(for: .remoteControlTurnedOn(Self.remoteControlAddress))
 

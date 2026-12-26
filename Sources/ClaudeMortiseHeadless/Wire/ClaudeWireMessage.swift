@@ -68,7 +68,7 @@ nonisolated enum ClaudeWireMessage: Equatable, Sendable {
   }
 
   case sessionStarted(AgentSessionStart)
-  case settingsApplied(model: String?, effort: String?, remoteControlRefusal: String? = nil)
+  case settingsApplied(model: String?, effort: String?, reasonRemoteControlIsNotAllowed: String? = nil)
   case modelSet(String)
   case ask(Ask)
   case askWithdrawn(requestID: String)
@@ -285,7 +285,7 @@ nonisolated extension ClaudeWireMessage {
     if let applied = reply["applied"] {
       return .settingsApplied(
         model: applied["model"]?.string, effort: applied["effort"]?.string,
-        remoteControlRefusal: reply["remote_control_policy_lock_reason"]?.string)
+        reasonRemoteControlIsNotAllowed: reply["remote_control_policy_lock_reason"]?.string)
     }
 
     if let address = reply["session_url"]?.string.flatMap(URL.init(string:)) {

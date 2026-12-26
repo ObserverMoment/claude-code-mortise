@@ -448,8 +448,8 @@ await session.send(.message("Why does the widget flicker?"))
 - **Outliving the app**: give the launch a `sessionFolder`, one folder per session, and Claude Code keeps working
   when the app quits or crashes. It reads its input from a named pipe in the folder and appends its output to a log
   there. Start the same launch again and the session is joined, not restarted: the app first hears where the
-  session stands (`started`, the model, effort and permission mode, background work, the status, sub-agents still
-  running, requests still unanswered) and then everything Claude Code wrote after the last line an app read. Ask
+  session stands (`started`, the model, effort and permission mode, Remote Control, background work, the status,
+  sub-agents still running, requests still unanswered) and then everything Claude Code wrote after the last line an app read. Ask
   `findsRunningSession(folder)` before starting to learn whether there is one to join. With no app left, a session
   ends itself once it is idle: a running turn and any background work finish first, a session waiting for an answer
   waits, and a session that never ran a turn counts as idle. A session that has written nothing yet is given a

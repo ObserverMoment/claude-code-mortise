@@ -296,12 +296,12 @@ nonisolated extension HeadlessTranslator {
       self.start = start
       permissionMode = start.permissionMode
       return [.started(start)]
-    case .settingsApplied(let appliedModel, let effort, let remoteControlRefusal):
+    case .settingsApplied(let appliedModel, let effort, let reasonRemoteControlIsNotAllowed):
       let startingModel = model == nil ? appliedModel : nil
 
       return change(\.model, to: startingModel, event: AgentSessionEvent.modelChanged)
         + change(\.effort, to: effort, event: AgentSessionEvent.effortChanged)
-        + eventsSaying(whetherRemoteControlIsAllowed: remoteControlRefusal)
+        + eventsAllowingRemoteControl(unless: reasonRemoteControlIsNotAllowed)
     case .modelSet(let model):
       return change(\.model, to: model, event: AgentSessionEvent.modelChanged)
     case .turnOpened(let model, let conversationID):
@@ -313,14 +313,14 @@ nonisolated extension HeadlessTranslator {
     case .permissionModeSet(let mode, let requestID):
       return eventsAnswering(permissionModeRequest: requestID, withTheModeNowSet: mode)
     case .requestDone(let requestID):
-      return RemoteControlRequest(withID: requestID) == .turnOff ? remoteControlIs(.off) : []
+      return eventsAnsweringWithNothingMore(remoteControlRequest: requestID)
     case .requestRefused(let requestID, let reason):
       return eventsRefusing(permissionModeRequest: requestID)
         + eventsRefusing(remoteControlRequest: requestID, for: reason)
     case .remoteControlTurnedOn(let address):
-      return remoteControlIs(.connected(address))
+      return remoteControlBecame(.connected(address))
     case .remoteControlFailed(let reason):
-      return remoteControlIs(.failed(reason: reason))
+      return remoteControlFailed(for: reason)
     case .conversationCompacted:
       return [.conversationCompacted]
     case .conversationCleared:
@@ -350,34 +350,49 @@ nonisolated extension HeadlessTranslator {
     return [.permissionModeRefused(modeAskedFor)]
   }
 
+  private mutating func eventsAnsweringWithNothingMore(
+    remoteControlRequest requestID: String
+  ) -> [AgentSessionEvent] {
+    switch RemoteControlRequest(withID: requestID) {
+    case .turnOn: remoteControlFailed(for: nil)
+    case .turnOff: remoteControlBecame(.off)
+    case nil: []
+    }
+  }
+
   private mutating func eventsRefusing(
     remoteControlRequest requestID: String, for reason: String?
   ) -> [AgentSessionEvent] {
     switch RemoteControlRequest(withID: requestID) {
-    case .turnOn: remoteControlIs(.failed(reason: reason ?? ""))
+    case .turnOn: remoteControlFailed(for: reason)
     case .turnOff: remoteControl.map { [.remoteControlChanged($0)] } ?? []
     case nil: []
     }
   }
 
-  // Claude Code says so only by a reason not to allow it, and sends that with every read of the settings.
-  private mutating func eventsSaying(whetherRemoteControlIsAllowed refusal: String?) -> [AgentSessionEvent] {
-    let wasNotAllowed: Bool
-    switch remoteControl {
-    case nil, .notAllowed: wasNotAllowed = true
-    case .off, .connected, .failed: wasNotAllowed = false
+  // Every read of the settings carries the reason while there is one, and nothing at all once there is none.
+  private mutating func eventsAllowingRemoteControl(unless reason: String?) -> [AgentSessionEvent] {
+    if let reason {
+      return remoteControl == .notAllowed(reason: reason) ? [] : remoteControlBecame(.notAllowed(reason: reason))
     }
 
-    let now = refusal.map(AgentRemoteControl.notAllowed) ?? (wasNotAllowed ? .off : remoteControl)
-    guard let now, now != remoteControl else { return [] }
-
-    return remoteControlIs(now)
+    switch remoteControl {
+    case nil, .notAllowed: return remoteControlBecame(.off)
+    case .off, .connected, .failed: return []
+    }
   }
 
-  private mutating func remoteControlIs(_ now: AgentRemoteControl) -> [AgentSessionEvent] {
-    remoteControl = now
+  // An account that is not allowed Remote Control is refused it too, and must not read as one that may try again.
+  private mutating func remoteControlFailed(for reason: String?) -> [AgentSessionEvent] {
+    if case .notAllowed = remoteControl { return remoteControl.map { [.remoteControlChanged($0)] } ?? [] }
 
-    return [.remoteControlChanged(now)]
+    return remoteControlBecame(.failed(reason: reason ?? ""))
+  }
+
+  private mutating func remoteControlBecame(_ state: AgentRemoteControl) -> [AgentSessionEvent] {
+    remoteControl = state
+
+    return [.remoteControlChanged(state)]
   }
 
   // Claude Code names the conversation a clear starts only on the turn it opens next, never on the clear itself.
