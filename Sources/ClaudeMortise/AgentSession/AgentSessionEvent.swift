@@ -207,6 +207,7 @@ public nonisolated enum AgentTurnOutcome: Equatable, Sendable {
   case completed
   case stopped
   case failed(message: String)
+  case signInRefused(message: String)
 }
 
 public nonisolated struct AgentUsageLimit: Equatable, Sendable {

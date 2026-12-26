@@ -22,8 +22,7 @@ struct HeadlessTranslatorTests {
   static func call(_ id: String, _ toolName: String, input: WireJSON) -> ClaudeWireMessage {
     .assistant(
       ClaudeWireMessage.Assistant(
-        messageID: "msg_1", blocks: [.toolUse(id: id, name: toolName, input: input)], subagentID: nil,
-        isAPIError: false
+        messageID: "msg_1", blocks: [.toolUse(id: id, name: toolName, input: input)], subagentID: nil
       )
     )
   }
@@ -54,6 +53,28 @@ struct HeadlessTranslatorTests {
         .started(start), .modelChanged("claude-haiku-5-5"), .effortChanged("low"), .permissionModeChanged("plan"),
         .backgroundWorkChanged(isRunning: true), .statusChanged(.needsInput), .subagentStarted(subagent),
       ] + translator.events(for: Self.permissionAsk)
+    )
+  }
+
+  @Test func onlyTheTurnWhoseOwnSignInWasRefusedSaysSo() {
+    var translator = HeadlessTranslator()
+    let failed = ClaudeWireMessage.turnResult(
+      ClaudeWireMessage.TurnResult(isError: true, terminalReason: "api_error", text: "Failed")
+    )
+    func refusal(subagentID: String? = nil) -> ClaudeWireMessage {
+      .assistant(
+        ClaudeWireMessage.Assistant(messageID: "msg_1", blocks: [], subagentID: subagentID, apiError: .signInRefused)
+      )
+    }
+
+    let messages = [refusal(), failed, failed, refusal(subagentID: "agent-7"), failed]
+    let events = messages.flatMap { translator.events(for: $0) }
+
+    #expect(
+      events == [
+        .turnEnded(.signInRefused(message: "Failed")), .turnEnded(.failed(message: "Failed")),
+        .turnEnded(.failed(message: "Failed")),
+      ]
     )
   }
 
@@ -305,10 +326,10 @@ struct HeadlessTranslatorTests {
     _ = translator.events(for: .textDelta(messageID: "msg_1", blockIndex: 2, text: "Second."))
 
     let first = ClaudeWireMessage.Assistant(
-      messageID: "msg_1", blocks: [.text("First.")], subagentID: nil, isAPIError: false
+      messageID: "msg_1", blocks: [.text("First.")], subagentID: nil
     )
     let second = ClaudeWireMessage.Assistant(
-      messageID: "msg_1", blocks: [.text("Second.")], subagentID: nil, isAPIError: false
+      messageID: "msg_1", blocks: [.text("Second.")], subagentID: nil
     )
 
     #expect(
@@ -328,8 +349,7 @@ struct HeadlessTranslatorTests {
     let call = ClaudeWireMessage.Assistant(
       messageID: "msg_1",
       blocks: [.toolUse(id: "toolu_1", name: "Read", input: ["file_path": "/tmp/project/a.swift"])],
-      subagentID: "agent-7",
-      isAPIError: false
+      subagentID: "agent-7"
     )
 
     #expect(
@@ -364,7 +384,7 @@ struct HeadlessTranslatorTests {
     var translator = HeadlessTranslator(replyTool: Self.replyTool)
     let call = ClaudeWireMessage.Assistant(
       messageID: "msg_1", blocks: [.toolUse(id: "toolu_1", name: "mcp__chat__reply", input: ["message": "Hi"])],
-      subagentID: "agent-7", isAPIError: false
+      subagentID: "agent-7"
     )
 
     #expect(
@@ -593,7 +613,7 @@ struct HeadlessTranslatorTests {
     var translator = HeadlessTranslator()
     let unstreamed = ClaudeWireMessage.assistant(
       ClaudeWireMessage.Assistant(
-        messageID: "msg_1", blocks: [.text("One"), .text("Two")], subagentID: nil, isAPIError: false
+        messageID: "msg_1", blocks: [.text("One"), .text("Two")], subagentID: nil
       )
     )
 

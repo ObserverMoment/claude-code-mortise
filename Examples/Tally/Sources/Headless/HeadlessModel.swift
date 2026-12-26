@@ -266,7 +266,8 @@ final class HeadlessModel {
     switch outcome {
     case .completed: return
     case .stopped: entries.append(Entry(id: UUID().uuidString, kind: .turnCutShort, text: "Stopped"))
-    case .failed(let message): entries.append(Entry(id: UUID().uuidString, kind: .turnCutShort, text: message))
+    case .failed(let message), .signInRefused(let message):
+      entries.append(Entry(id: UUID().uuidString, kind: .turnCutShort, text: message))
     }
   }
 

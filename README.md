@@ -373,7 +373,8 @@ await session.send(.message("Why does the widget flicker?"))
 
 - **Start**: `started` carries the account, the models and commands on offer and the permission mode.
 - **Turns**: `statusChanged` says busy, needs input or idle. `toolStarted` and `toolEnded` bracket each tool
-  call, and `turnEnded` says completed, stopped or failed.
+  call, and `turnEnded` says completed, stopped or failed. `signInRefused` is a failure that signing in to the
+  account again cures.
 - **Delivery**: `messageReceived` carries each message's text as soon as Claude Code has read it, even during a
   turn. That takes well under a second, except while a session starts: Claude Code reads nothing until its start
   hooks have finished. A message that gets no `messageReceived` long after that has not reached the session.
@@ -502,7 +503,7 @@ Publish the framework as a new release, then set `ghosttyKitRelease` and `ghostt
 gh release create ghostty-1.4.0-mortise.3 dist/GhosttyKit.xcframework.zip
 ```
 
-Run the tests with `swift test`. The headless tests replay messages recorded from Claude Code 2.1.353 and 2.1.355
+Run the tests with `swift test`. The headless tests replay messages recorded from Claude Code 2.1.353 to 2.1.358
 driven by a fake model (`Tests/ClaudeMortiseHeadlessTests/Fixtures`), and check that each line the engine sends
 is the line its release accepted. `ClaudeMortiseTerminal` has no test target here, because `swift test` cannot link
 the GhosttyKit framework; its tests run in Cmdr (`Modules/Features/Environments/Tests/GhosttyTerminalTests.swift`).

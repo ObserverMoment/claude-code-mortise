@@ -28,6 +28,7 @@ nonisolated struct HeadlessTranslator: Sendable {
   private var idOfMessageBeingTakenBack: String?
   private var textsOfMessagesNotTakenUpByID: [String: String] = [:]
   private var isTurnOpen = false
+  private var isTurnRefusedForItsSignIn = false
   // A sub-agent's call can end after the turn that started it, so a source waits for its call, not its turn.
   private var toDoReportSourcesByCallID: [String: ToDoReportSource] = [:]
   private var runningSubagentsByID: [String: AgentSubagent] = [:]
@@ -238,8 +239,9 @@ nonisolated extension HeadlessTranslator {
     case .backgroundTasksChanged(let isWorkRunning):
       return backgroundWorkEvents(isRunning: isWorkRunning)
     case .turnResult(let result):
+      let outcome = outcome(of: result)
       forgetTurn()
-      return [.turnEnded(Self.outcome(of: result))]
+      return [.turnEnded(outcome)]
     case .usageLimits(let limits):
       return limits.map(AgentSessionEvent.usageChanged)
     }
@@ -371,7 +373,10 @@ nonisolated extension HeadlessTranslator {
   }
 
   private mutating func assistantEvents(_ assistant: ClaudeWireMessage.Assistant) -> [AgentSessionEvent] {
-    guard !assistant.isAPIError else { return [] }
+    if let apiError = assistant.apiError {
+      if assistant.subagentID == nil { isTurnRefusedForItsSignIn = apiError == .signInRefused }
+      return []
+    }
 
     var events: [AgentSessionEvent] = []
 
@@ -455,6 +460,7 @@ nonisolated extension HeadlessTranslator {
 
   private mutating func forgetTurn() {
     isTurnOpen = false
+    isTurnRefusedForItsSignIn = false
     streamedTextByReplyID = [:]
     unfinishedReplyIDsByMessageID = [:]
     unstreamedReplyCount = 0
@@ -560,11 +566,14 @@ nonisolated extension HeadlessTranslator {
     }
   }
 
-  private static func outcome(of result: ClaudeWireMessage.TurnResult) -> AgentTurnOutcome {
+  private func outcome(of result: ClaudeWireMessage.TurnResult) -> AgentTurnOutcome {
     if result.terminalReason?.hasPrefix("aborted") == true {
       return .stopped
     }
 
-    return result.isError ? .failed(message: result.text ?? "") : .completed
+    guard result.isError else { return .completed }
+
+    let message = result.text ?? ""
+    return isTurnRefusedForItsSignIn ? .signInRefused(message: message) : .failed(message: message)
   }
 }
